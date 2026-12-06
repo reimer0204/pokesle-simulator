@@ -89,6 +89,7 @@ class Exp {
 		
 		if (pokemon.training != null && pokemon.lv < pokemon.training && pokemon.lv < this.list.length && 1 < pokemon.training) {
 			const pokemonInfo = Pokemon.map[pokemon.name];
+			const availableCandy = config.candy.bag[pokemonInfo.candyName] ?? 0;
 			let lv = Math.min(pokemon.lv, this.list.length);
 
 			// 最終的に必要な経験値
@@ -145,22 +146,22 @@ class Exp {
 				}
 
 				if (tmpMinBoostCandyNum == null) {
-					if (useCandy > config.candy.bag[pokemonInfo.seed]) {
+					if (useCandy > availableCandy) {
 
 						// 最小ブースト数の計算
 						// 足りない分を補えるだけ(足りない分÷(倍率-1))、もしくは必要アメ数/倍率の小さい方
 						tmpMinBoostCandyNum = Math.min(
-							Math.ceil((useCandy - (config.candy.bag[pokemonInfo.seed] ?? 0)) / (config.candy.boostMultiply - 1)),
+							Math.ceil((useCandy - availableCandy) / (config.candy.boostMultiply - 1)),
 							Math.ceil(useCandy / config.candy.boostMultiply),
-							config.candy.bag[pokemonInfo.seed]
+							availableCandy
 						)
 					} else {
-						result.bestBoostCandyNum = null;
+						result.bestBoostCandyNum = 0;
 						result.bestNormalCandyNum = useCandy;
 						break;
 					}
 				} else {
-					if (useCandy <= config.candy.bag[pokemonInfo.seed]) {
+					if (useCandy <= availableCandy) {
 						result.bestBoostCandyNum = tmpMinBoostCandyNum;
 						result.bestNormalCandyNum = useCandy - tmpMinBoostCandyNum;
 						minBoostCandyNum = tmpMinBoostCandyNum;
@@ -171,7 +172,8 @@ class Exp {
 				}
 			}
 
-			const canMinBoost = result.bestBoostCandyNum && result.bestNormalCandyNum;
+			// 通常のみ・ブーストのみの0個も、有効な最適計算結果として保持する。
+			const canMinBoost = result.bestBoostCandyNum != null && result.bestNormalCandyNum != null;
 			if (canMinBoost) {
 				result.bestBoostCandyShard = 0;
 				result.bestNormalCandyShard = 0;

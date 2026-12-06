@@ -76,6 +76,7 @@ const defaultConfig = {
     simulatedInfo: false,
     fixScore: false,
     candy: false,
+    candyBoostIncludeNormal: false,
     pageUnit: 50,
     cleaning: {
       shinyLock: true,

@@ -1,4 +1,12 @@
 import type { PokemonType } from '@/type';
+import Nature from '../../data/nature';
+
+// 補正なしの5性格は通常まとめて計算するが、この2種は固有の性格1種類だけを使う。
+export function getEvaluateNatureList(pokemon: PokemonType) {
+  if (pokemon.no === 151) return [Nature.map['きまぐれ']];
+  if (pokemon.no === 491) return [Nature.map['てれや']];
+  return [...Nature.list.filter((nature) => nature.good != null), null];
+}
 
 export function getSpecialPokemonSettingName(pokemon: PokemonType) {
   return pokemon.no === 151 ? 'ミュウ' : pokemon.name;

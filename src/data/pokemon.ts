@@ -3,6 +3,34 @@ import Berry from "./berry";
 import { Food } from "./food_and_cooking";
 import Skill from "./skill";
 
+// 自動更新される一覧とは分け、ミュウの全スキルで共通の食材候補・個数を適用する。
+const mewFoodList: PokemonType['foodList'] = [
+  { name: 'ふといながねぎ', numList: [2, 3, 4] },
+  { name: 'とくせんエッグ', numList: [2, 4, 6] },
+  { name: 'げきからハーブ', numList: [2, 4, 5] },
+  { name: 'マメミート', numList: [2, 4, 7] },
+  { name: 'ピュアなオイル', numList: [2, 4, 6] },
+  { name: 'ワカクサ大豆', numList: [2, 5, 7] },
+  { name: 'つやつやアボカド', numList: [2, 3, 4] },
+  { name: 'おいしいシッポ', numList: [null, null, 2] },
+];
+
+const darkraiFoodList: PokemonType['foodList'] = [
+  { name: 'マメミート', numList: [2, 4, 6] },
+  { name: 'とくせんリンゴ', numList: [2, 5, 7] },
+  { name: 'げきからハーブ', numList: [2, 3, 5] },
+  { name: 'モーモーミルク', numList: [2, 4, 6] },
+  { name: 'あまいミツ', numList: [2, 4, 6] },
+  { name: 'ワカクサ大豆', numList: [2, 4, 6] },
+  { name: 'ワカクサコーン', numList: [2, 3, 4] },
+  { name: 'めざましコーヒー', numList: [2, 3, 4] },
+];
+
+const specialFoodListMap: { [no: number]: PokemonType['foodList'] } = {
+  151: mewFoodList,
+  491: darkraiFoodList,
+};
+
 /**
  * https://docs.google.com/spreadsheets/d/1288GYT929NSGHu-6Yy81A6edmz95iNFo2Kfj5qXC7og/edit#gid=0
  * のV列をコピーして貼り付け
@@ -276,10 +304,13 @@ class Pokemon {
     { name: 'ハルクジラ', no: 975, specialty: '食材', berry: 'チーゴ', foodList: ['ほっこりポテト', 'マメミート', 'ずっしりカボチャ'], skill: 'げんきチャージS', help: 2800, bag: 30, foodRate: 0.209, skillRate: 0.042, legend: false, kaihou: false, exp: 1, candyName: 'アルクジラ', evolve: {before: 'アルクジラ', lv: null, candy: 80, itemList: 'こおりのいし', sleep: null }, fieldList: [{name: "ウノハナ雪原", type: "ぐっすり"}, {name: "ワカクサ本島EX", type: "ぐっすり"}], fp: 20},
     { name: 'ドオー', no: 980, specialty: '食材', berry: 'カゴ', foodList: ['リラックスカカオ', 'めざましコーヒー', 'ほっこりポテト'], skill: 'げんきチャージS', help: 3500, bag: 25, foodRate: 0.208, skillRate: 0.055, legend: false, kaihou: false, exp: 1, candyName: 'ウパー', evolve: {before: 'ウパー(パルデアのすがた)', lv: 15, candy: 40, itemList: '', sleep: null }, fieldList: [{name: "ワカクサ本島", type: "うとうと"}, {name: "トープ洞窟", type: "うとうと"}, {name: "ワカクサ本島EX", type: "うとうと"}], fp: 12},
   ].map((x, order) => {
-    const foodNameList = x.foodList;
-    const foodList = []
+    const specialFoodList = specialFoodListMap[x.no];
+    const foodNameList = specialFoodList ? specialFoodList.map(food => food.name) : x.foodList;
+    const foodList = specialFoodList
+      ? specialFoodList.map(food => ({ name: food.name, numList: [...food.numList] }))
+      : [];
     const firstFoodEnergy = (Food.map[foodNameList[0]] as FoodType).energy * (x.specialty == '食材' || x.specialty == 'オール' ? 2 : 1)
-    for(let i = 0; i < foodNameList.length; i++) {
+    for(let i = 0; !specialFoodList && i < foodNameList.length; i++) {
       const food = Food.map[foodNameList[i]];
       foodList.push({
         name: food.name,

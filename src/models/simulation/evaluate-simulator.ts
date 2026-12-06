@@ -1,10 +1,13 @@
-import Nature from '../../data/nature';
 import SubSkill from '../../data/sub-skill';
 import SubSkillCombination from '../../data/sub-skill-combination';
 import PokemonSimulator from '../simulation/pokemon-simulator';
 import TimeCounter from '../time-counter';
-import type { NatureType, PokemonType } from '../../type';
-import { getEvaluateFoodIndexList, getSpecialPokemonFoodList } from './special-pokemon-evaluate';
+import type { PokemonType } from '../../type';
+import {
+  getEvaluateFoodIndexList,
+  getEvaluateNatureList,
+  getSpecialPokemonFoodList,
+} from './special-pokemon-evaluate';
 
 declare const self: ServiceWorkerGlobalScope;
 self.addEventListener(
@@ -62,17 +65,19 @@ self.addEventListener(
       },
     );
 
-    const natureList: NatureType[] = [...Nature.list.filter((x) => x.good != null), null];
+    const pokemonPatternList = pokemonList.map((pokemon) => ({
+      pokemon,
+      natureList: getEvaluateNatureList(pokemon),
+    }));
 
     const result = {};
     let count = 0;
     const countMax =
-      pokemonList.reduce(
-        (sum, pokemon) => sum + (pokemon.kaihou ? 1 : foodCombinationList.length),
+      pokemonPatternList.reduce(
+        (sum, { pokemon, natureList }) =>
+          sum + (pokemon.kaihou ? 1 : foodCombinationList.length) * natureList.length,
         0,
-      ) *
-      subSkillCombinationList.length *
-      natureList.length;
+      ) * subSkillCombinationList.length;
 
     const foodIndexListList = foodCombinationList.map((x) => x.split('').map(Number));
 
@@ -84,13 +89,14 @@ self.addEventListener(
 
     // let timeCounter = new TimeCounter();
 
-    const totalWeight =
-      subSkillCombinationList.reduce(
-        (a, x) => a + x.weightList.reduce((a, x) => a + x.weight, 0),
-        0,
-      ) * Nature.list.length;
+    const subSkillTotalWeight = subSkillCombinationList.reduce(
+      (a, x) => a + x.weightList.reduce((a, x) => a + x.weight, 0),
+      0,
+    );
 
-    for (let pokemon of pokemonList) {
+    for (const { pokemon, natureList } of pokemonPatternList) {
+      const totalWeight =
+        subSkillTotalWeight * natureList.reduce((sum, nature) => sum + (nature == null ? 5 : 1), 0);
       result[pokemon.name] = {};
 
       const specialFoodList = getSpecialPokemonFoodList(pokemon, config.selectEvaluate);

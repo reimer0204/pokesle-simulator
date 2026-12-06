@@ -25,6 +25,7 @@ import type { SimulatedPokemon } from '@/type.ts';
 import SubSkill from '@/data/sub-skill.ts';
 import InputCheckbox from '@/components/form/input-checkbox.vue';
 import StarIcon from '@/components/icon/star-icon.vue';
+import ResultSummaryCard from '@/components/result-summary-card.vue';
 
 const {
   config: displayConfig,
@@ -32,14 +33,39 @@ const {
   commit: finishDisplayEditing,
 } = useConfigDraft(config);
 
-const simulatedPokemonList = ref<SimulatedPokemon[]>([]);
+type BoxSimulatedPokemon = SimulatedPokemon & {
+  boostCandyNum?: number | null;
+  boostCandyShard?: number | null;
+  bestBoostCandyNum?: number | null;
+  bestBoostCandyShard?: number | null;
+  bestNormalCandyNum?: number | null;
+  bestNormalCandyShard?: number | null;
+};
+const simulatedPokemonList = ref<BoxSimulatedPokemon[]>([]);
 const keyword = ref('');
 const asyncWatcher = AsyncWatcher.init();
 const mode = ref('normal');
+const isCleaningMode = computed(() => ['cleaning_detail', 'candyBoost'].includes(mode.value));
+const simulationConfig = computed(() =>
+  mode.value == 'candyBoost' ? { ...config.simulation, fix: false } : config.simulation,
+);
+const mobileLayoutQuery = window.matchMedia(
+  '(max-width: 600px), (max-width: 900px) and (max-height: 500px)',
+);
+const isMobileLayout = ref(mobileLayoutQuery.matches);
+function updateMobileLayout(event: MediaQueryListEvent) {
+  isMobileLayout.value = event.matches;
+}
+mobileLayoutQuery.addEventListener('change', updateMobileLayout);
+const fixColumn = computed(() => {
+  if (isMobileLayout.value && isCleaningMode.value) return 1;
+  return config.pokemonList.fixScore ? 10 : 4;
+});
 const cleaningDetailTab = ref(0);
 
 let multiWorker = new MultiWorker(PokemonListSimulator);
 onBeforeUnmount(() => {
+  mobileLayoutQuery.removeEventListener('change', updateMobileLayout);
   multiWorker.close();
 });
 
@@ -57,7 +83,7 @@ async function createPokemonList(setConfig = false) {
   try {
     simulatingPromise = asyncWatcher.run(async (progressCounter) => {
       const startedAt = performance.now();
-      const cleaning = mode.value == 'cleaning_detail';
+      const cleaning = isCleaningMode.value;
       const pokemonList = PokemonBox.list.flatMap((box) => [
         box,
         ...(cleaning &&
@@ -72,6 +98,7 @@ async function createPokemonList(setConfig = false) {
         EvaluateTable.source(config),
         {
           ...config,
+          simulation: simulationConfig.value,
           cleaning,
           pureMint: mode.value == 'pureMint',
         },
@@ -208,7 +235,7 @@ const cleaningDetailSummaryList = computed(() => {
 });
 
 const filteredPokemonList = computed(() => {
-  const filterMintPokemonList = (pokemonList: SimulatedPokemon[]) => {
+  const filterMintPokemonList = (pokemonList: BoxSimulatedPokemon[]) => {
     return config.pokemonList.cleaning.mintCalculation == 1
       ? pokemonList.filter((x) => !x.box?.useMint || !!x.hitCheckList?.length)
       : pokemonList;
@@ -283,25 +310,65 @@ const isPokemonListFiltered = computed(() => {
   return false;
 });
 
+const candyBoostSummary = computed(() => {
+  const seen = new Set<number>();
+  const candyByName = new Map<string, number>();
+  let shard = 0;
+  let candy = 0;
+  const includeNormal = config.pokemonList.candyBoostIncludeNormal;
+  for (const pokemon of simulatedPokemonList.value) {
+    if (!pokemon.box || pokemon.box.useMint || seen.has(pokemon.box.index)) continue;
+    seen.add(pokemon.box.index);
+    // 0個の最適ブーストも計算済みとして扱い、未計算のnullと区別する。
+    if (pokemon.bestBoostCandyNum != null) {
+      shard +=
+        (pokemon.bestBoostCandyShard ?? 0) +
+        (includeNormal ? (pokemon.bestNormalCandyShard ?? 0) : 0);
+      candy += pokemon.bestBoostCandyNum + (includeNormal ? (pokemon.bestNormalCandyNum ?? 0) : 0);
+    } else {
+      shard += pokemon.boostCandyShard ?? 0;
+      candy += pokemon.boostCandyNum ?? 0;
+    }
+    const name = pokemon.base.candyName;
+    candyByName.set(name, (candyByName.get(name) ?? 0) + (pokemon.boostCandyNum ?? 0));
+  }
+  // 同じアメを使う個体は必要数を合算してから、所持アメを一度だけ差し引く。
+  let shortage = 0;
+  for (const [name, required] of candyByName) {
+    shortage += Math.max(required - (config.candy.bag[name] ?? 0), 0);
+  }
+  return {
+    shard,
+    candy,
+    shortage,
+    s: Math.ceil(shortage / 3),
+    m: Math.ceil(shortage / 20),
+    l: Math.ceil(shortage / 100),
+  };
+});
+
 // 必要アメ数の計算
 function processSimulatedPokemonList() {
   const boxPokemonList = PokemonBox.list;
   for (const pokemon of simulatedPokemonList.value) {
-    Object.assign(
-      pokemon,
-      Exp.calcRequireInfo(boxPokemonList[pokemon.box.index], pokemon.nature, config),
-    );
+    if (!pokemon.box) continue;
+    const box = boxPokemonList[pokemon.box.index];
+    if (!box) continue;
+    pokemon.box.training = box.training;
+    pokemon.box.nextExp = box.nextExp;
+    Object.assign(pokemon, Exp.calcRequireInfo(box, pokemon.nature, config));
   }
 }
 
 // 閉じる際の一括反映で、複数項目が変わっても再計算は1回にまとめる。
 watch(
   () => [
+    mode.value,
     config.sleepTime,
     config.checkFreq,
-    config.simulation,
+    simulationConfig.value,
     config.teamSimulation.nightCapPikachu,
-    config.candy,
+    mode.value == 'candyBoost' ? null : config.candy,
     config.version.evaluateTable,
     config.selectEvaluate,
     config.summary.checklist,
@@ -311,7 +378,14 @@ watch(
   },
   { deep: true, immediate: true },
 );
-watch(mode, () => createPokemonList(true));
+watch(
+  () => config.candy,
+  () => {
+    // アメブではリソースだけを更新し、一覧のWorker計算と選択状態を維持する。
+    if (mode.value == 'candyBoost') processSimulatedPokemonList();
+  },
+  { deep: true },
+);
 watch(
   () => config.pokemonList.cleaning.mintCalculation,
   () => createPokemonList(true),
@@ -348,7 +422,7 @@ const columnList = computed(() => {
     },
   );
 
-  if (mode.value == 'cleaning_detail') {
+  if (isCleaningMode.value) {
     result.push({
       key: 'hitCheckList',
       name: '整理備考',
@@ -431,7 +505,7 @@ const columnList = computed(() => {
     }
   }
 
-  if (config.pokemonList.candy) {
+  if (config.pokemonList.candy || mode.value == 'candyBoost') {
     result.push(
       { key: 'candy', name: '所持ｱﾒ', convert: (x) => config.candy.bag[x.base.candyName] },
       { key: 'training', name: '目標Lv', convert: (x) => x?.box.training },
@@ -637,7 +711,7 @@ function toggleFavorite(data: SimulatedPokemon) {
 <template>
   <div class="page">
     <div class="flex-row-start-start flex-wrap gap-5px">
-      <CommonSetting defer-commit />
+      <CommonSetting defer-commit :disable-growth="mode == 'candyBoost'" />
 
       <SettingButton title="表示設定" @open="beginDisplayEditing" @close="finishDisplayEditing">
         <template #label>
@@ -781,6 +855,7 @@ function toggleFavorite(data: SimulatedPokemon) {
         <div class="flex-row-start-center flex-wrap gap-10px">
           <InputRadio v-model="mode" value="normal">通常</InputRadio>
           <InputRadio v-model="mode" value="cleaning_detail">ボックス整理</InputRadio>
+          <InputRadio v-model="mode" value="candyBoost">アメブ</InputRadio>
           <InputRadio v-model="mode" value="pureMint">まっしろミント</InputRadio>
         </div>
       </div>
@@ -806,21 +881,30 @@ function toggleFavorite(data: SimulatedPokemon) {
             :disabled="selectedPokemonList.length == 0"
             >選択したポケモン({{ selectedPokemonList.length }}匹)を削除</FormButton
           >
-          <InputCheckbox
-            v-if="mode == 'cleaning_detail'"
-            v-model="config.pokemonList.cleaning.shinyLock"
+          <InputCheckbox v-if="isCleaningMode" v-model="config.pokemonList.cleaning.shinyLock"
             >色違いも整理備考に表示する</InputCheckbox
           >
-          <div v-if="mode == 'cleaning_detail'" class="flex-row-start-center flex-wrap gap-10px">
+          <div v-if="isCleaningMode" class="flex-row-start-center flex-wrap gap-10px">
             <InputRadio v-model="config.pokemonList.cleaning.mintCalculation" :value="0"
               >ミント計算なし</InputRadio
             >
             <InputRadio v-model="config.pokemonList.cleaning.mintCalculation" :value="1"
-              >良個体のみミント計算</InputRadio
+              >ミント後チェックリスト該当個体のみ表示</InputRadio
             >
             <InputRadio v-model="config.pokemonList.cleaning.mintCalculation" :value="2"
-              >全員ミント計算</InputRadio
+              >全員ミント表示</InputRadio
             >
+          </div>
+        </div>
+      </div>
+      <div v-if="mode == 'candyBoost'">
+        <label>アメブースト</label>
+        <div class="flex-row-start-center flex-wrap gap-10px">
+          <div>
+            EXP倍率&nbsp;<InputNumber class="w-50px" v-model="config.candy.boostMultiply" /> 倍
+          </div>
+          <div>
+            かけら倍率&nbsp;<InputNumber class="w-50px" v-model="config.candy.boostShard" /> 倍
           </div>
         </div>
       </div>
@@ -847,7 +931,7 @@ function toggleFavorite(data: SimulatedPokemon) {
           :dataList="filteredPokemonList"
           :columnList="columnList"
           v-model:setting="config.sortableTable.pokemonList2"
-          :fixColumn="config.pokemonList.fixScore ? 10 : 4"
+          :fixColumn="fixColumn"
           :pager="config.pokemonList.pageUnit"
           scroll
           :grid="4"
@@ -1159,6 +1243,24 @@ function toggleFavorite(data: SimulatedPokemon) {
           </template>
         </SortableTable>
       </AsyncWatcherArea>
+
+      <ResultSummaryCard v-if="mode == 'candyBoost'" title="サマリ情報" class="flex-00auto">
+        <div class="p-5px">
+          <InputCheckbox v-model="config.pokemonList.candyBoostIncludeNormal">
+            ブースト外も集計対象にする
+          </InputCheckbox>
+        </div>
+        <div class="flex-row-start-center flex-wrap gap-10px p-5px">
+          <div>かけら合計: {{ candyBoostSummary.shard.toLocaleString() }}</div>
+          <div>消費アメ合計: {{ candyBoostSummary.candy.toLocaleString() }}</div>
+          <div>
+            不足アメ: {{ candyBoostSummary.shortage.toLocaleString() }} (ばんのうアメ換算 S:
+            {{ candyBoostSummary.s.toLocaleString() }} / M:
+            {{ candyBoostSummary.m.toLocaleString() }} / L:
+            {{ candyBoostSummary.l.toLocaleString() }})
+          </div>
+        </div>
+      </ResultSummaryCard>
 
       <div class="box-actions flex-row-start-center gap-5px">
         <FormButton class="execute" @click="addPokemon">ポケモン新規追加</FormButton>

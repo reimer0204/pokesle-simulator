@@ -19,6 +19,7 @@ import SettingSectionTitle from './design/setting-section-title.vue';
 
 const props = defineProps({
   fix: { type: Boolean, default: false },
+  disableGrowth: { type: Boolean, default: false },
   deferCommit: { type: Boolean, default: false },
 });
 
@@ -618,7 +619,8 @@ function resetBerryEnergyRate() {
     <FormButton class="mt-10px" @click="reset">リセット</FormButton>
   </SettingButton>
 
-  <SettingButton title="育成仮定" @open="beginEditing" @close="finishGrowthEditing">
+  <FormButton v-if="props.disableGrowth" disabled>育成仮定: しない（固定）</FormButton>
+  <SettingButton v-else title="育成仮定" @open="beginEditing" @close="finishGrowthEditing">
     <template #label>
       <div class="inline-flex-row-center" :class="{ caution: props.fix }">
         育成仮定: {{ config.simulation.fix || props.fix ? 'する' : 'しない' }}
