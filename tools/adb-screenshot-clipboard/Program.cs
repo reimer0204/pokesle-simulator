@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using System.Text.Json;
 using System.Windows.Forms;
@@ -13,10 +14,36 @@ using Microsoft.Extensions.Logging;
 internal static class Program
 {
   private const int ProcessTimeoutMilliseconds = 15_000;
+  private const uint AttachParentProcess = uint.MaxValue;
+  private const int StandardOutputHandle = -11;
+  private const uint FileTypeDisk = 1;
+  private const uint FileTypePipe = 3;
+
+  [DllImport("kernel32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool AttachConsole(uint processId);
+
+  [DllImport("kernel32.dll")]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool AllocConsole();
+
+  [DllImport("kernel32.dll")]
+  private static extern IntPtr GetStdHandle(int handle);
+
+  [DllImport("kernel32.dll")]
+  private static extern uint GetFileType(IntPtr handle);
 
   [STAThread]
   private static int Main(string[] args)
   {
+    // WinExeにして、ブラウザからの起動ではコンソールの一瞬の表示も防ぐ。
+    // PowerShellやテストからの起動では、既存のコンソール・リダイレクトを利用する。
+    var browserLaunch = args.Contains("--protocol");
+    if (!browserLaunch && GetFileType(GetStdHandle(StandardOutputHandle)) is not (FileTypeDisk or FileTypePipe)) {
+      if (!AttachConsole(AttachParentProcess) && args.Length == 0) AllocConsole();
+    }
+    if (args.Length == 0) return ShowAdbDevices();
+
     try {
       var options = Options.Parse(args);
       if (options.ShowHelp) {
@@ -34,11 +61,12 @@ internal static class Program
         return 0;
       }
       if (options.ProtocolUri is not null) {
+        if (AppConfig.Load().ShowWindow) AllocConsole();
         ProtocolRegistration.ValidateUri(options.ProtocolUri);
         options = options.WithProtocolOptions();
       }
-      if (options.Mode == "pokemon-quote") {
-        RunPokemonQuoteServer(options).GetAwaiter().GetResult();
+      if (options.Mode is "pokemon-quote" or "food-bag") {
+        RunScreenshotServer(options).GetAwaiter().GetResult();
         return 0;
       }
 
@@ -60,7 +88,35 @@ internal static class Program
     }
   }
 
-  private static async Task RunPokemonQuoteServer(Options options)
+  private static int ShowAdbDevices()
+  {
+    try {
+      var adbPath = AppConfig.Load().GetAdbPath() ?? FindAdbPath()
+        ?? throw new InvalidOperationException("adb.exe が見つかりません。設定ファイルまたはPATHを確認してください。");
+      Console.WriteLine("ADB 接続端末の確認");
+      Console.WriteLine($"使用するADB: {adbPath}");
+      // 撮影用のserial設定に関係なく、ADBが認識した全端末と接続状態を表示する。
+      var result = RunAdbCommand(adbPath, null, new[] { "devices", "-l" }, CancellationToken.None)
+        .GetAwaiter().GetResult();
+      var devices = Encoding.UTF8.GetString(result).TrimEnd();
+      Console.WriteLine(devices);
+      if (devices == "List of devices attached") {
+        Console.WriteLine("接続されている端末はありません。");
+      }
+      return 0;
+    } catch (Exception exception) {
+      Console.Error.WriteLine($"ADBの端末一覧を取得できませんでした。{exception.Message}");
+      return 1;
+    } finally {
+      if (!Console.IsInputRedirected) {
+        Console.WriteLine();
+        Console.WriteLine("何かキーを押すと終了します。");
+        Console.ReadKey(intercept: true);
+      }
+    }
+  }
+
+  private static async Task RunScreenshotServer(Options options)
   {
     var builder = WebApplication.CreateSlimBuilder();
     builder.Logging.ClearProviders();
@@ -69,7 +125,8 @@ internal static class Program
     app.UseWebSockets();
     var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var connected = 0;
-    app.Map("/pokemon-quote", async context => {
+    var foodBag = options.Mode == "food-bag";
+    app.Map($"/{options.Mode}", async context => {
       if (!context.WebSockets.IsWebSocketRequest
         || (options.Session is not null && context.Request.Query["session"] != options.Session)) {
         context.Response.StatusCode = 403;
@@ -82,7 +139,7 @@ internal static class Program
       try {
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
         Console.WriteLine("ブラウザの接続を確認しました。");
-        var screenshotSize = await SendScreenshot(socket, options, context.RequestAborted);
+        var screenshotSize = await SendScreenshot(socket, options, context.RequestAborted, foodBag);
         var buffer = new byte[1024];
         while (socket.State == WebSocketState.Open) {
           var message = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), context.RequestAborted);
@@ -96,6 +153,19 @@ internal static class Program
             break;
           }
           var command = Encoding.UTF8.GetString(buffer, 0, message.Count);
+          if (foodBag && command != "close") {
+            try {
+              if (command != "capture") {
+                if (screenshotSize is null) throw new InvalidOperationException("スクリーンショットが未取得です。");
+                await MoveInFoodBag(options, screenshotSize.Value, command, context.RequestAborted);
+              }
+              screenshotSize = await SendScreenshot(socket, options, context.RequestAborted, true);
+            } catch (Exception exception) when (!context.RequestAborted.IsCancellationRequested) {
+              var error = JsonSerializer.SerializeToUtf8Bytes(new { type = "error", message = exception.Message });
+              await socket.SendAsync(new ArraySegment<byte>(error), WebSocketMessageType.Text, true, context.RequestAborted);
+            }
+            continue;
+          }
           if (command == "complete" || command == "next") {
             try {
               if (screenshotSize is null) throw new InvalidOperationException("スクリーンショットが未取得です。");
@@ -126,15 +196,22 @@ internal static class Program
         Console.Error.WriteLine($"WebSocket接続エラー: {exception.Message}");
       } finally {
         Interlocked.Exchange(ref connected, 0);
+        if (foodBag) finished.TrySetResult();
       }
     });
     await app.StartAsync();
-    Console.WriteLine($"ポケモン取得サーバーを起動しました（127.0.0.1:{options.Port}）。ブラウザの接続を待っています。");
-    await finished.Task;
+    Console.WriteLine($"スクリーンショット取得サーバーを起動しました（127.0.0.1:{options.Port}）。ブラウザの接続を待っています。");
+    if (foodBag) {
+      var connectionDeadline = Task.Delay(TimeSpan.FromSeconds(65));
+      if (await Task.WhenAny(finished.Task, connectionDeadline) == connectionDeadline
+        && Volatile.Read(ref connected) != 0) await finished.Task;
+    } else {
+      await finished.Task;
+    }
     await app.StopAsync();
   }
 
-  private static async Task<Size?> SendScreenshot(WebSocket socket, Options options, CancellationToken cancellationToken)
+  private static async Task<Size?> SendScreenshot(WebSocket socket, Options options, CancellationToken cancellationToken, bool foodBag = false)
   {
     byte[] data;
     WebSocketMessageType type;
@@ -143,6 +220,7 @@ internal static class Program
       var config = AppConfig.Load();
       var adbPath = options.AdbPath ?? config.GetAdbPath() ?? FindAdbPath()
         ?? throw new InvalidOperationException("adb.exe が見つかりません。設定ファイルを確認してください。");
+      if (foodBag) await RunInPokemonSleep(adbPath, options.Serial ?? config.Serial, "true", cancellationToken);
       data = await RunAdbCommand(adbPath, options.Serial ?? config.Serial, new[] { "exec-out", "screencap", "-p" }, cancellationToken);
       using var stream = new MemoryStream(data);
       using var image = Image.FromStream(stream);
@@ -155,6 +233,48 @@ internal static class Program
     }
     await socket.SendAsync(new ArraySegment<byte>(data), type, true, cancellationToken);
     return size;
+  }
+
+  private static async Task MoveInFoodBag(Options options, Size size, string command, CancellationToken cancellationToken)
+  {
+    using var json = JsonDocument.Parse(command);
+    var move = json.RootElement;
+    var type = move.GetProperty("type").GetString();
+    var x = ReadCoordinate("x", size.Width);
+    var y = ReadCoordinate("y", size.Height);
+    var input = type switch {
+      "tap" => $"input tap {x} {y}",
+      "back" when x < size.Width / 3 && y > size.Height * 0.68 => $"input swipe {x} {y} {x} {y} 900",
+      "scroll" => $"input swipe {x} {y} {x} {ReadCoordinate("toY", size.Height)} 650",
+      _ => throw new InvalidOperationException("食材バッグで使えない操作です。"),
+    };
+    var config = AppConfig.Load();
+    var adbPath = options.AdbPath ?? config.GetAdbPath() ?? FindAdbPath()
+      ?? throw new InvalidOperationException("adb.exe が見つかりません。");
+    await RunInPokemonSleep(adbPath, options.Serial ?? config.Serial, input, cancellationToken);
+    await Task.Delay(950, cancellationToken);
+
+    int ReadCoordinate(string name, int size) {
+      var fraction = move.GetProperty(name).GetDouble();
+      if (fraction is < 0.02 or > 0.96 || !double.IsFinite(fraction))
+        throw new InvalidOperationException("画面内の操作位置を確認できませんでした。");
+      return (int)(fraction * size);
+    }
+  }
+
+  private static async Task RunInPokemonSleep(string adbPath, string? serial, string command, CancellationToken cancellationToken)
+  {
+    // Android側で入力の直前に判定し、ランチャーや他アプリ、システム画面への入力を防ぐ。
+    // windowsサブコマンドにはmCurrentFocusを出力しないAndroid端末もある。
+    const string gameInFocus = "dumpsys window | grep -E 'mCurrentFocus=.*[[:space:]]jp\\.pokemon\\.pokemonsleep/' >/dev/null";
+    try {
+      cancellationToken.ThrowIfCancellationRequested();
+      await RunAdbCommand(adbPath, serial,
+        new[] { "shell", $"if {gameInFocus}; then {command}; else echo POKESLE_NOT_IN_FOCUS >&2; exit 42; fi" },
+        cancellationToken);
+    } catch (InvalidOperationException exception) when (exception.Message == "POKESLE_NOT_IN_FOCUS") {
+      throw new InvalidOperationException("スマートフォンでポケモンスリープを前面に表示してください。");
+    }
   }
 
   private static async Task SwipeAfterCapture(Options options, Size size, CancellationToken cancellationToken)
@@ -281,12 +401,15 @@ internal static class Program
   )
   {
     public const string HelpText = """
-      使い方: AdbScreenshotClipboard.exe [--serial <端末ID>] [--adb <adb.exeのパス>]
+      使い方: AdbScreenshotClipboard.exe
+             AdbScreenshotClipboard.exe --serial <端末ID> [--adb <adb.exeのパス>]
              AdbScreenshotClipboard.exe --mode pokemon-quote [--port <ポート番号>]
+             AdbScreenshotClipboard.exe --mode food-bag [--port <ポート番号>]
              AdbScreenshotClipboard.exe --install-protocol
              AdbScreenshotClipboard.exe --uninstall-protocol
 
-      接続端末が1台なら引数は不要です。複数台の場合は --serial を指定してください。
+      引数なしで起動すると、ADBの接続端末一覧を表示します。
+      クリップボードへ撮影する場合は --serial または --adb で対象端末やADBを指定してください。
       """;
 
     public static Options Parse(string[] args)
@@ -330,7 +453,7 @@ internal static class Program
       if (installProtocol && uninstallProtocol) {
         throw new ArgumentException("--install-protocol と --uninstall-protocol は同時に指定できません。");
       }
-      if (mode is not null && mode != "pokemon-quote") throw new ArgumentException("不明なmodeです。");
+      if (mode is not (null or "pokemon-quote" or "food-bag")) throw new ArgumentException("不明なmodeです。");
       return new Options(serial, adbPath, protocolUri, installProtocol, uninstallProtocol, false, mode, port);
     }
 
@@ -341,7 +464,7 @@ internal static class Program
     {
       var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(ProtocolUri!).Query);
       var mode = query.TryGetValue("mode", out var modeValue) ? modeValue.ToString() : Mode;
-      if (mode is not null && mode != "pokemon-quote") throw new ArgumentException("不明なmodeです。");
+      if (mode is not (null or "pokemon-quote" or "food-bag")) throw new ArgumentException("不明なmodeです。");
       return this with {
         Mode = mode,
         Port = query.TryGetValue("port", out var port) ? ParsePort(port.ToString()) : Port,
@@ -350,7 +473,7 @@ internal static class Program
     }
   }
 
-  private sealed record AppConfig(string? AdbPath, string? Serial)
+  private sealed record AppConfig(string? AdbPath, string? Serial, bool ShowWindow = false)
   {
     private const string FileName = "AdbScreenshotClipboard.json";
 

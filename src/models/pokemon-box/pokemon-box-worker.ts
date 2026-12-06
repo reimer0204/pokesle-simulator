@@ -15,6 +15,7 @@ import PokemonFilter from '../pokemon-filter';
 import PokemonSimulator from '../simulation/pokemon-simulator';
 import Nature from '../../data/nature';
 import { CheckList } from '../check-list';
+import { getEvaluateFoodIndexList, getSpecialPokemonFoodList } from '../simulation/special-pokemon-evaluate';
 
 let simulator: PokemonSimulator;
 let evaluateSimulator: PokemonSimulator;
@@ -39,9 +40,13 @@ addEventListener('message', async (event) => {
   if (type == 'basic') {
     let pokemonList: PokemonBoxType[] = event.data.pokemonList;
     let evaluateTable = event.data.evaluateTable;
+    const cachedEvaluations = event.data.evaluateResults ?? null;
+    const evaluateResults: any[] = [];
 
     const checkList =
-      config.simulation.fix || config.cleaning ? new CheckList(config, evaluateTable) : null;
+      !cachedEvaluations && (config.simulation.fix || config.cleaning)
+        ? new CheckList(config, evaluateTable)
+        : null;
 
     let result: SimulatedPokemon[] = [];
     let lvList = Object.entries(config.selectEvaluate.levelList)
@@ -95,6 +100,9 @@ addEventListener('message', async (event) => {
       // 例) イーブイの場合はイーブイの代わりにブイズが複数匹入ったりする
       let addPokemonList = [];
 
+      const cachedEvaluation = cachedEvaluations?.[i];
+      const cachedResult = cachedEvaluation?.result;
+      const checklistHits = {};
       let evaluateResult: EvaluateResult | null = null;
       let fix = false;
       let checkListHit: any[] = [];
@@ -120,14 +128,16 @@ addEventListener('message', async (event) => {
       }
 
       // 厳選
-      if (evaluateTable) {
+      if (evaluateTable || cachedResult) {
         evaluateResult = null;
-        let foodIndexList = pokemonList[i].foodList.map((foodName) =>
-          originalBase.foodNameList.findIndex((baseFood) => baseFood == foodName),
-        );
+        const evaluateFoodList = getSpecialPokemonFoodList(originalBase, config.selectEvaluate) ?? box.foodList;
+        let foodIndexList = getEvaluateFoodIndexList(originalBase, evaluateFoodList);
         if (!foodIndexList.includes(-1)) {
           for (let after of afterList) {
-            if (!evaluateTable[after]) {
+            if (
+              !evaluateTable?.[after] &&
+              !Object.values(cachedResult ?? {}).some((afterMap: any) => afterMap[after])
+            ) {
               continue;
             }
 
@@ -138,9 +148,12 @@ addEventListener('message', async (event) => {
             let evaluateSpecialtyMaxScore = 0;
 
             for (let lv of lvList) {
+              const cached = cachedResult?.[lv]?.[after];
               if (
-                evaluateTable.scoreForHealerEvaluate[lv]?.[''].energy == null ||
-                evaluateTable.scoreForSupportEvaluate[lv]?.[''].energy == null
+                !cached &&
+                (!evaluateTable ||
+                  evaluateTable.scoreForHealerEvaluate[lv]?.[''].energy == null ||
+                  evaluateTable.scoreForSupportEvaluate[lv]?.[''].energy == null)
               ) {
                 continue;
               }
@@ -148,145 +161,158 @@ addEventListener('message', async (event) => {
 
               let foodNum = lv < 30 ? 1 : lv < 60 ? 2 : 3;
 
-              const simulatedPokemon = evaluateSimulator.fromEvaluate(
-                afterPokemon,
-                lv,
-                pokemonList[i].foodList,
-              );
-
-              let subSkillNum =
-                lv < 10 ? 0 : lv < 25 ? 1 : lv < 50 ? 2 : lv < 70 ? 3 : lv < 80 ? 4 : 5;
-
-              let subSkillList: string[] = SubSkill.useSilverSeed(
-                box.subSkillList,
-                config.selectEvaluate.silverSeed,
-              ).slice(0, subSkillNum);
-
-              for (const evaluateType of evaluateTypeList) {
-                // 計算
-                let selectEvaluate = evaluateSimulator.selectEvaluate(
-                  simulatedPokemon,
-                  subSkillList.map((x) => SubSkill.map[x]),
-                  evaluateType == 'pureMint'
-                    ? Nature.map[config.pureMintNature ?? 'まじめ']
-                    : Nature.map[box.nature],
-                  evaluateTable.scoreForHealerEvaluate[lv][''].energy,
-                  evaluateTable.scoreForSupportEvaluate[lv][''].energy,
-                );
-                let score = evaluateSimulator.selectEvaluateToScore(
-                  selectEvaluate,
-                  subSkillList.includes('ゆめのかけらボーナス'),
-                  subSkillList.includes('リサーチEXPボーナス'),
+              if (cached) {
+                evaluateResult[lv][after] = structuredClone(cached);
+                evaluateProgress += evaluateTypeList.length;
+                sendEvaluateProgress();
+              } else {
+                const simulatedPokemon = evaluateSimulator.fromEvaluate(
+                  afterPokemon,
+                  lv,
+                  evaluateFoodList,
                 );
 
-                function getRate(list: number[], num: number) {
-                  let max = list.length - 1;
-                  let percentileLower = Math.min(
-                    Math.max(
-                      list.findLastIndex((x) => x <= num),
-                      0,
-                    ),
-                    max,
+                let subSkillNum =
+                  lv < 10 ? 0 : lv < 25 ? 1 : lv < 50 ? 2 : lv < 70 ? 3 : lv < 80 ? 4 : 5;
+
+                let subSkillList: string[] = SubSkill.useSilverSeed(
+                  box.subSkillList,
+                  config.selectEvaluate.silverSeed,
+                ).slice(0, subSkillNum);
+
+                for (const evaluateType of evaluateTypeList) {
+                  // 計算
+                  let selectEvaluate = evaluateSimulator.selectEvaluate(
+                    simulatedPokemon,
+                    subSkillList.map((x) => SubSkill.map[x]),
+                    evaluateType == 'pureMint'
+                      ? Nature.map[config.pureMintNature ?? 'まじめ']
+                      : Nature.map[box.nature],
+                    evaluateTable.scoreForHealerEvaluate[lv][''].energy,
+                    evaluateTable.scoreForSupportEvaluate[lv][''].energy,
                   );
-                  let percentileUpper =
-                    list[percentileLower] >= num
-                      ? percentileLower
-                      : Math.min(percentileLower + 1, max);
+                  let score = evaluateSimulator.selectEvaluateToScore(
+                    selectEvaluate,
+                    subSkillList.includes('ゆめのかけらボーナス'),
+                    subSkillList.includes('リサーチEXPボーナス'),
+                  );
 
-                  return percentileUpper == percentileLower
-                    ? percentileUpper / max
-                    : ((num - list[percentileLower]) /
-                        (list[percentileUpper] - list[percentileLower]) +
-                        percentileLower) /
-                        max;
-                }
+                  function getRate(list: number[], num: number) {
+                    let max = list.length - 1;
+                    let percentileLower = Math.min(
+                      Math.max(
+                        list.findLastIndex((x) => x <= num),
+                        0,
+                      ),
+                      max,
+                    );
+                    let percentileUpper =
+                      list[percentileLower] >= num
+                        ? percentileLower
+                        : Math.min(percentileLower + 1, max);
 
-                if (evaluateResult[lv][after] === undefined) {
-                  evaluateResult[lv][after] = {} as any;
-                }
-                for (let { value, evaluateKey } of [
-                  { value: score, evaluateKey: 'energy' as EvaluateResultKey },
-                  {
-                    value: selectEvaluate.berryNumPerDay,
-                    evaluateKey: 'berry' as EvaluateResultKey,
-                  },
-                  { value: selectEvaluate.foodNumPerDay, evaluateKey: 'food' as EvaluateResultKey },
-                  { value: selectEvaluate.skillPerDay, evaluateKey: 'skill' as EvaluateResultKey },
-                ]) {
-                  // 総合スコアの厳選状況
-                  let percentileList =
-                    evaluateTable[after][lv][foodIndexList.slice(0, foodNum).join('')]?.[
-                      evaluateKey
-                    ] ?? [];
-                  let rate = getRate(percentileList, value);
-                  let ratio = value / percentileList[config.simulation.selectBorder];
-                  let item = {
-                    name: after,
-                    rate,
-                    ratio,
-                    score: config.simulation.selectType == 0 ? rate : ratio,
-                    value,
+                    return percentileUpper == percentileLower
+                      ? percentileUpper / max
+                      : ((num - list[percentileLower]) /
+                          (list[percentileUpper] - list[percentileLower]) +
+                          percentileLower) /
+                          max;
+                  }
+
+                  if (evaluateResult[lv][after] === undefined) {
+                    evaluateResult[lv][after] = {} as any;
+                  }
+                  for (let { value, evaluateKey } of [
+                    { value: score, evaluateKey: 'energy' as EvaluateResultKey },
+                    {
+                      value: selectEvaluate.berryNumPerDay,
+                      evaluateKey: 'berry' as EvaluateResultKey,
+                    },
+                    {
+                      value: selectEvaluate.foodNumPerDay,
+                      evaluateKey: 'food' as EvaluateResultKey,
+                    },
+                    {
+                      value: selectEvaluate.skillPerDay,
+                      evaluateKey: 'skill' as EvaluateResultKey,
+                    },
+                  ]) {
+                    // 総合スコアの厳選状況
+                    let percentileList =
+                      evaluateTable[after][lv][foodIndexList.slice(0, foodNum).join('')]?.[
+                        evaluateKey
+                      ] ?? [];
+                    let rate = getRate(percentileList, value);
+                    let ratio = value / percentileList[config.simulation.selectBorder];
+                    let item = {
+                      name: after,
+                      rate,
+                      ratio,
+                      score: config.simulation.selectType == 0 ? rate : ratio,
+                      value,
+                    };
+                    if (evaluateType == null) {
+                      evaluateResult[lv][after][evaluateKey] = item;
+                    }
+                    if (evaluateType == 'pureMint') {
+                      evaluateResult[lv][after][evaluateKey].pureMint = item;
+                    }
+                  }
+                  // 通常のチェックリストがミント後の食材量を参照しないよう、元の値を保持する。
+                  if (evaluateType == null) {
+                    evaluateResult[lv][after].foodNumList = afterPokemon.foodList.map(
+                      (f) => simulatedPokemon[f.name],
+                    );
+                  }
+                  const diagnostic = {
+                    berryEnergy: selectEvaluate.bEpD,
+                    foodNumMap: Object.fromEntries(
+                      selectEvaluate.foodList.map((food) => [food.name, selectEvaluate[food.name]]),
+                    ),
+                    skillActivationNum: selectEvaluate.skillPerDay,
                   };
                   if (evaluateType == null) {
-                    evaluateResult[lv][after][evaluateKey] = item;
+                    evaluateResult[lv][after].diagnostic = diagnostic;
                   }
                   if (evaluateType == 'pureMint') {
-                    evaluateResult[lv][after][evaluateKey].pureMint = item;
+                    evaluateResult[lv][after].diagnostic!.pureMint = diagnostic;
                   }
-                }
-                // 通常のチェックリストがミント後の食材量を参照しないよう、元の値を保持する。
-                if (evaluateType == null) {
-                  evaluateResult[lv][after].foodNumList = afterPokemon.foodList.map(
-                    (f) => simulatedPokemon[f.name],
-                  );
-                }
-                const diagnostic = {
-                  berryEnergy: selectEvaluate.bEpD,
-                  foodNumMap: Object.fromEntries(
-                    selectEvaluate.foodList.map((food) => [food.name, selectEvaluate[food.name]]),
-                  ),
-                  skillActivationNum: selectEvaluate.skillPerDay,
-                };
-                if (evaluateType == null) {
-                  evaluateResult[lv][after].diagnostic = diagnostic;
-                }
-                if (evaluateType == 'pureMint') {
-                  evaluateResult[lv][after].diagnostic!.pureMint = diagnostic;
-                }
 
-                if (evaluateType == null) {
-                  if (afterPokemon.specialty == 'きのみ')
-                    evaluateResult[lv][after].specialty = evaluateResult[lv][after].berry;
-                  if (afterPokemon.specialty == '食材')
-                    evaluateResult[lv][after].specialty = evaluateResult[lv][after].food;
-                  if (afterPokemon.specialty == 'スキル')
-                    evaluateResult[lv][after].specialty = evaluateResult[lv][after].skill;
-                }
-                if (evaluateType == 'pureMint') {
-                  if (afterPokemon.specialty == 'きのみ')
-                    evaluateResult[lv][after].specialty.pureMint =
-                      evaluateResult[lv][after].berry.pureMint;
-                  if (afterPokemon.specialty == '食材')
-                    evaluateResult[lv][after].specialty.pureMint =
-                      evaluateResult[lv][after].food.pureMint;
-                  if (afterPokemon.specialty == 'スキル')
-                    evaluateResult[lv][after].specialty.pureMint =
-                      evaluateResult[lv][after].skill.pureMint;
-                }
+                  if (evaluateType == null) {
+                    if (afterPokemon.specialty == 'きのみ')
+                      evaluateResult[lv][after].specialty = evaluateResult[lv][after].berry;
+                    if (afterPokemon.specialty == '食材')
+                      evaluateResult[lv][after].specialty = evaluateResult[lv][after].food;
+                    if (afterPokemon.specialty == 'スキル')
+                      evaluateResult[lv][after].specialty = evaluateResult[lv][after].skill;
+                    if (afterPokemon.specialty == 'オール')
+                      evaluateResult[lv][after].specialty = evaluateResult[lv][after].energy;
+                  }
+                  if (evaluateType == 'pureMint') {
+                    if (afterPokemon.specialty == 'きのみ')
+                      evaluateResult[lv][after].specialty.pureMint =
+                        evaluateResult[lv][after].berry.pureMint;
+                    if (afterPokemon.specialty == '食材')
+                      evaluateResult[lv][after].specialty.pureMint =
+                        evaluateResult[lv][after].food.pureMint;
+                    if (afterPokemon.specialty == 'スキル')
+                      evaluateResult[lv][after].specialty.pureMint =
+                        evaluateResult[lv][after].skill.pureMint;
+                    if (afterPokemon.specialty == 'オール')
+                      evaluateResult[lv][after].specialty.pureMint =
+                        evaluateResult[lv][after].energy.pureMint;
+                  }
 
-                evaluateProgress++;
-                sendEvaluateProgress();
-
-                evaluateMaxScore = Math.max(
-                  evaluateMaxScore,
-                  evaluateResult[lv][after].energy.score,
+                  evaluateProgress++;
+                  sendEvaluateProgress();
+                }
+              }
+              evaluateMaxScore = Math.max(evaluateMaxScore, evaluateResult[lv][after].energy.score);
+              if (evaluateResult[lv][after].specialty) {
+                evaluateSpecialtyMaxScore = Math.max(
+                  evaluateSpecialtyMaxScore,
+                  evaluateResult[lv][after].specialty.score,
                 );
-                if (evaluateResult[lv][after].specialty) {
-                  evaluateSpecialtyMaxScore = Math.max(
-                    evaluateSpecialtyMaxScore,
-                    evaluateResult[lv][after].specialty.score,
-                  );
-                }
               }
             }
 
@@ -303,12 +329,23 @@ addEventListener('message', async (event) => {
               }
             }
 
-            let thisCheckListHit =
-              checkList != null
+            let thisCheckListHit = cachedEvaluation
+              ? (cachedEvaluation.hits[after] ?? []).map(([type, name, conditionIndex]) => ({
+                  type,
+                  ...(type === 'pokemon'
+                    ? {
+                        pokemon: Pokemon.map[name],
+                        condition: config.summary.checklist.pokemonCondition.list[conditionIndex],
+                      }
+                    : type === 'food'
+                      ? { food: Food.map[name] }
+                      : { skill: Skill.map[name] }),
+                }))
+              : checkList != null
                 ? checkList.getChecked(config, {
                     no: box.index,
                     base: Pokemon.map[after],
-                    foodCombination: foodIndexList.map((x) => String.fromCharCode(65 + x)).join(''),
+                    foodCombination: foodIndexList.map((x) => x === 'x' ? '-' : String.fromCharCode(65 + x)).join(''),
                     evaluateResult: Object.fromEntries(
                       Object.entries(evaluateResult!).map(([lv, afterMap]) => [
                         lv,
@@ -317,6 +354,15 @@ addEventListener('message', async (event) => {
                     ),
                   } as SimulatedPokemon)
                 : null;
+            if (event.data.cacheEvaluation && !cachedEvaluations) {
+              checklistHits[after] = (thisCheckListHit ?? []).map((hit) => [
+                hit.type,
+                (hit.pokemon ?? hit.food ?? hit.skill).name,
+                hit.type === 'pokemon'
+                  ? config.summary.checklist.pokemonCondition.list.indexOf(hit.condition)
+                  : null,
+              ]);
+            }
             if (thisCheckListHit != null) {
               for (let item of thisCheckListHit) {
                 if (!checkListHit.includes(item)) {
@@ -353,6 +399,12 @@ addEventListener('message', async (event) => {
           }
         }
       }
+
+      if (event.data.cacheEvaluation && !cachedEvaluations)
+        evaluateResults.push({
+          result: structuredClone(evaluateResult),
+          hits: checklistHits,
+        });
 
       if (addPokemonList.length == 0) {
         addPokemonList.push(box.name);
@@ -494,7 +546,7 @@ addEventListener('message', async (event) => {
 
     postMessage({
       status: 'success',
-      body: result,
+      body: event.data.cacheEvaluation ? { pokemonList: result, evaluateResults } : result,
     });
   }
 

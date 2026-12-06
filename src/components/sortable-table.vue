@@ -221,21 +221,24 @@ const sortInfoMap = computed(() => {
 })
 
 function setSort(event, key) {
+  const firstDirection = columnMap.value[key]?.sortDescendingFirst ? -1 : 1;
   if (event.shiftKey) {
     if (sortInfo.value.length && sortInfo.value[sortInfo.value.length - 1].key == key) {
-      if(sortInfo.value[sortInfo.value.length - 1].direction == 1) sortInfo.value[sortInfo.value.length - 1].direction = -1;
+      if(sortInfo.value[sortInfo.value.length - 1].direction == firstDirection) {
+        sortInfo.value[sortInfo.value.length - 1].direction = -firstDirection;
+      }
       else sortInfo.value.pop();
 
     } else {
       sortInfo.value = sortInfo.value.filter(x => x.key != key);
       sortInfo.value.push({
         key,
-        direction: 1,
+        direction: firstDirection,
       })
     }
   } else {
-    if (sortInfo.value[0]?.key != key) sortInfo.value = [{ key, direction: 1 }]
-    else if(sortInfo.value[0].direction == 1) sortInfo.value = [{ key, direction: -1 }]
+    if (sortInfo.value[0]?.key != key) sortInfo.value = [{ key, direction: firstDirection }]
+    else if(sortInfo.value[0].direction == firstDirection) sortInfo.value = [{ key, direction: -firstDirection }]
     else sortInfo.value = [];
   }
 

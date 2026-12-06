@@ -52,6 +52,7 @@ const border = computed(() => {
 
 const best = computed(() => {
   return props.foodCheckList.dataList.find(x => x.food.name == route.params.name)?.score
+    ?? props.foodCheckList.bestScoreMap?.[String(route.params.name)]
 })
 
 function lockVerticalScale(chart) {
@@ -149,7 +150,7 @@ const graphData = computed(() => {
         
         if (food.name != route.params.name) return;
 
-        if (combinationScoreList.some(score => border.value <= score)) {
+        if (combinationScoreList.some(score => border.value == null || border.value <= score)) {
           matchPokemon = true;
         }
         scoreList.push(...combinationScoreList);
@@ -172,36 +173,31 @@ const graphData = computed(() => {
     dataset.backgroundColor = `hsl(${hue}, 100%, 50%)`;
   })
 
-  let horizontalLinePlugin = undefined
-  if (config.simulation.selectType == 1) {
-    horizontalLinePlugin = [{
+  // 食材の基準値・最良個数は、ポケモンの評価方法に関係なく表示する。
+  const horizontalLinePlugin: Plugin<'line'>[] = [
+    {
       id: 'horizontalLine',
       afterDraw: (chart) => {
-        const yValue = chart.scales.y.getPixelForValue(border.value);
         const ctx = chart.ctx;
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(chart.chartArea.left, yValue);
-        ctx.lineTo(chart.chartArea.right, yValue);
-        ctx.strokeStyle = 'red';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
+        for (const [value, color] of [
+          [border.value, 'red'],
+          [best.value, 'blue'],
+        ]) {
+          if (value == null || !Number.isFinite(value)) continue;
 
-        if (best.value != null) {
-          const bestYValue = chart.scales.y.getPixelForValue(best.value);
+          const yValue = chart.scales.y.getPixelForValue(value);
           ctx.save();
           ctx.beginPath();
-          ctx.moveTo(chart.chartArea.left, bestYValue);
-          ctx.lineTo(chart.chartArea.right, bestYValue);
-          ctx.strokeStyle = 'blue';
+          ctx.moveTo(chart.chartArea.left, yValue);
+          ctx.lineTo(chart.chartArea.right, yValue);
+          ctx.strokeStyle = color;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.restore();
         }
-      }
-    }]
-  };
+      },
+    },
+  ];
 
   return {
     data: {

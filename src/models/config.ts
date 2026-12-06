@@ -1,6 +1,7 @@
-import { reactive, watch } from 'vue';
+import { reactive, watchEffect } from 'vue';
 import defaultConfig from '../data/default-config';
 import mergeObject from './utils/merge-object';
+import { getSyncConfig, validateSyncConfig } from './config-sync';
 import SubSkill from '@/data/sub-skill';
 import { migrateEvaluateConfig } from './evaluate-setting';
 import { migrateFieldSettings } from './field-setting';
@@ -14,7 +15,7 @@ const EVALUATE_SETTING_MIGRATION_VERSION = 20260919;
 const CHECK_LIST_POKEMON_TARGET_MIGRATION_VERSION = 20260928;
 
 let config = reactive({
-  ...defaultConfig,
+  ...JSON.parse(JSON.stringify(defaultConfig)),
   clone() {
     return JSON.parse(JSON.stringify(this));
   },
@@ -36,11 +37,10 @@ let config = reactive({
   },
 });
 
-try {
-  const cookieConfig = JSON.parse(localStorage.getItem('config'));
+function migrateConfig(cookieConfig: any) {
   const savedConfigVersion = Number(cookieConfig.v) || 0;
   migrateFieldSettings(cookieConfig);
-  if (cookieConfig.selectEvaluate.silverSeedUse != null) {
+  if (cookieConfig.selectEvaluate?.silverSeedUse != null) {
     cookieConfig.selectEvaluate.silverSeed = Object.fromEntries(
       SubSkill.list
         .filter((x) => x.next != null)
@@ -67,11 +67,36 @@ try {
     migrateCheckListPokemonCondition(cookieConfig.summary?.checklist);
   }
   cookieConfig.v = Math.max(savedConfigVersion, defaultConfig.v);
-  mergeObject(config, cookieConfig);
-
-  if (config.simulation.fixSkillSeed === true) {
-    config.simulation.fixSkillSeed = 1;
+  if (typeof cookieConfig.simulation?.fixSkillSeed === 'boolean') {
+    cookieConfig.simulation.fixSkillSeed = Number(cookieConfig.simulation.fixSkillSeed);
   }
+  return cookieConfig;
+}
+
+export function prepareSyncedConfig(value: any) {
+  if (value.v > defaultConfig.v)
+    throw new Error('新しいバージョンの設定です。アプリを更新してください。');
+  const incoming = getSyncConfig(migrateConfig(getSyncConfig(value)));
+  validateSyncConfig(incoming, {
+    ...defaultConfig,
+    simulation: { ...defaultConfig.simulation, fixSkillSeed: 0 },
+  });
+  const next = config.clone();
+  mergeObject(next, incoming);
+  if (
+    next.sleepTime !== config.sleepTime ||
+    next.checkFreq !== config.checkFreq ||
+    JSON.stringify(next.selectEvaluate) !== JSON.stringify(config.selectEvaluate)
+  ) {
+    // テーブル本体は端末のIndexedDBにあるため、条件変更時は再生成が必要。
+    next.version.evaluateTable = null;
+  }
+  return next;
+}
+
+try {
+  const cookieConfig = JSON.parse(localStorage.getItem('config'));
+  mergeObject(config, migrateConfig(cookieConfig));
 } catch (e) {
   // NOP
 }

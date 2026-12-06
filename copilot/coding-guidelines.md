@@ -45,6 +45,7 @@
 - 画面と共通表示コンポーネントでは、ネイティブな `input`、`select`、`button` を直接配置せず、`components/form/` の対応コンポーネントを使います。ネイティブ要素はフォームコンポーネントの実装内部に限定します。
 - `InputText`、`InputNumber`、`InputSelect` の編集値は原則として `v-model` で渡します。空欄時の `null` や `0` への変換など個別の正規化が必要な場合は、`model-value` と `@update:model-value` を対にして扱います。
 - 一覧は `SortableTable` の `columnList` と名前付きスロットを使い、ソート・固定列・数値表示の挙動を統一します。
+- `SortableTable` の列定義で `sortDescendingFirst: true` を指定すると、ソート操作は降順→昇順→未設定になります。省略時は昇順→降順→未設定です。Shiftによる複数列ソートでも同じ順序を使い、保存済みのソート方向はそのまま復元します。
 - `SortableTable` の標準数値表示は、小数桁数ごとに `Intl.NumberFormat` を表内で再利用し、セルごとのフォーマッター生成を避けます。既存の `toFixed` → `Number` による丸め順序と表示桁数は維持します。
 - 列フィルタは `SortableTable` の列定義に `filter: { type: 'range', min, max, step? }` または `filter: { type: 'select', options: [{ value, label?, ... }] }` を指定します。`convert` 後の列値を対象に、範囲は両端を含み、列間はAND・選択肢間はORでソート・ページ送りの前に絞り込みます。選択肢の表示は `filter.<templateまたはkey>` スロット（`option`、`column`）で注入できます。編集中は反映せず決定で確定し、クリアで即時解除します。条件は表内の一時状態で、`update:filters` は確定・解除時の通知、セルスロットの `isFiltered` は並替操作等の表示制御に使用します。
 - ポップアップは原則として `Popup.show(Component, props)` を使い、結果が必要なら返されるPromiseを `await` します。
@@ -54,6 +55,7 @@
 - レイアウトや余白は `src/bootstrap.scss` のflex、幅、高さ、margin、padding、gap等のユーティリティを優先し、再利用できない見た目だけをscoped SCSSへ追加します。
 - 色は `src/style.scss` のCSS変数を優先し、広い面積には低彩度のブルーグレーとニュートラルな背景色を使います。主要操作はブルーグレー、補助的な選択状態はミント、重要操作・エラーはDanger、注意はオレンジを使い、鮮やかな色は状態を伝える範囲に留めます。表はセル余白をむやみに増やさず、背景色・罫線・ホバーで状態を伝えます。
 - 表やグラフの読み方など、主情報を補う静的な説明には `supplement-note` を使用します。
+- 画面全体の使い方は共通ヘッダーの `PageUsageButton` から案内し、説明データは `src/data/usage-guide.ts`、本文は `UsageContent` を使い、使い方ページとポップアップで二重管理しません。個別設定の補足には既存の `HelpButton` を使います。
 - レスポンシブ対応で表や一覧の構造を切り替える場合も、`DesignTable`、`SortableTable` 等の共通部品と同じトークン・余白・角丸を使い、画面幅によって見た目のデザインシステムを分断しません。
 - 画面全体は高さ制約と `min-height: 0`、flex、必要箇所のoverflowを意識し、既存のデスクトップ表示を崩さないようにします。
 - 画面は幅390px程度のスマートフォンでも操作できるようにします。ページ全体を横にはみ出させず、列数の多い表や入力グリッドなど横幅が必要な要素だけを内部スクロールさせます。
@@ -66,10 +68,12 @@
 
 - 全体設定は `src/models/config.ts` のリアクティブな `config` を正とし、設定項目の初期値は `src/data/default-config.ts` に追加します。
 - 設定更新時は既存設定を丸ごと置き換えず、`mergeObject` とデフォルト値を利用して旧バージョンの保存データとの互換性を保ちます。
+- スプレッドシートへの設定同期は `src/models/config-sync.ts` の除外規則と分割形式を共通利用します。取り込みは `prepareSyncedConfig` でlocalStorageと共通の移行処理・構造検証を済ませてから反映し、端末設定を上書きしません。新たな端末固有設定を追加する場合は同期除外規則も確認します。
 - 保存形式を変える移行は `config.v` を基準に、localStorage読込直後・`mergeObject` の前で一度だけ実行し、完了後に現行バージョンへ更新します。
 - 編集画面で確定前の値が必要な場合は `config.clone()` で作業用コピーを作り、確定時に `config.save()` します。
 - 設定ポップアップを閉じるまで反映を遅らせる場合は `useConfigDraft`（`src/models/config-draft.ts`）を使用します。`SettingButton` の `open` で作業用設定を開始し、`close` で変更した項目だけを保存します。子ポップアップには作業用設定を渡し、変更がない場合は保存・再計算を起こしません。
 - 画面固有の小さな永続データにlocalStorageを使う場合は、用途が分かる固有キーを定数化します。
+- 厳選度の永続キャッシュは `models/pokemon-box/evaluate-result-cache.ts` を使い、ボックス全体のスナップショット単位で照合します。1匹でも情報が変われば全体を無効化し、部分再利用・部分保存はしません。基準生成時刻だけを先に取得し、全体キャッシュが有効なら基準テーブル本体を読み込まずWorkerにも渡しません。チェックリスト該当結果も名前・条件番号で保存し、条件変更時は全体を無効化します。`PokemonBox.simulation` の `useEvaluateCache` はボックス画面のみ明示的に有効にします。既定は無効で、他画面は永続・メモリのどちらのキャッシュも参照・更新しません。数値を丸めず配列化・gzip圧縮し、保存上限を超える場合は全体をメモリでのみ保持します。計算の依存設定を追加した場合は照合条件も更新します。
 - localStorageの読み込みとJSON解析は `try/catch` で保護し、欠損値・旧形式・不正値では安全な初期値へ戻します。
 - マスターデータを画面上で編集する場合は、`structuredClone` 等でコピーしてからリアクティブ化し、`Cooking.list` や `Pokemon.list` などの共有マスターを直接変更しません。
 

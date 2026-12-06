@@ -420,7 +420,7 @@ class PokemonSimulator {
     return pokemon;
   }
 
-  fromEvaluate(basePokemon: PokemonType, lv: number, foodNameList: string[]) {
+  fromEvaluate(basePokemon: PokemonType, lv: number, foodNameList: (string | null)[]) {
     // スキルレベル計算
     let skillLvSetting = getPokemonEvaluateSetting(this.config.selectEvaluate, basePokemon).skillLv;
     let skillLv: number = 1;
@@ -447,7 +447,7 @@ class PokemonSimulator {
   initSimulatedPokemon(
     base: PokemonType,
     lv: number,
-    foodNameList: string[],
+    foodNameList: (string | null)[],
     skillLv: number,
     eventBonusList: EventBonus[] = [],
     sleepTime: number,
@@ -456,7 +456,7 @@ class PokemonSimulator {
     berryMatch: boolean = false,
   ): SimulatedPokemon {
     const firstFoodEnergy =
-      (Food.map[foodNameList[0]]?.energy ?? 0) *
+      (Food.map[foodNameList[0] ?? '']?.energy ?? 0) *
       (base.specialty == '食材' || base.specialty == 'オール' ? 2 : 1);
 
     const pokemon: SimulatedPokemon = {

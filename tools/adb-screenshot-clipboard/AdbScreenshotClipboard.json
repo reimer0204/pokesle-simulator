@@ -1,4 +1,5 @@
 {
   "adbPath": "",
-  "serial": ""
+  "serial": "",
+  "showWindow": true
 }

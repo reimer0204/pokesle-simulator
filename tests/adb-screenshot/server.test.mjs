@@ -156,3 +156,34 @@ test(
     }
   },
 );
+
+test(
+  '食材バッグ: 操作後に撮影し、別アプリが前面の場合は操作を拒否する',
+  { skip: !exe || !adb, timeout: 15000 },
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pokesle-food-test-'));
+    const otherApp = join(directory, 'other-app');
+    const commandLog = join(directory, 'commands.log');
+    const server = launch(['--mode', 'food-bag', '--port', '23731', '--adb', adb], {
+      POKESLE_TEST_ADB_LOG: commandLog,
+      POKESLE_TEST_OTHER_APP: otherApp,
+    });
+    try {
+      const { socket, next } = await connect('ws://127.0.0.1:23731/food-bag');
+      assert.deepEqual(Buffer.from(await next()), png);
+      socket.send(JSON.stringify({ type: 'scroll', x: 0.5, y: 0.75, toY: 0.25 }));
+      assert.deepEqual(Buffer.from(await next()), png);
+      assert.match(readFileSync(commandLog, 'utf8'), /then input swipe 2 6 2 2 650/);
+      writeFileSync(otherApp, '');
+      socket.send(JSON.stringify({ type: 'tap', x: 0.5, y: 0.5 }));
+      assert.match(JSON.parse(await next()).message, /ポケモンスリープを前面/);
+      assert.equal(readFileSync(commandLog, 'utf8').match(/exec-out screencap -p/g).length, 2);
+      const exited = once(server.child, 'exit');
+      socket.close();
+      assert.equal((await exited)[0], 0);
+    } finally {
+      server.child.kill();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

@@ -6,6 +6,8 @@ import { Cooking } from '@/data/food_and_cooking.ts';
 import SubSkill from '@/data/sub-skill.ts';
 import { createEvaluateRule, createEvaluateRuleSetting } from '@/models/evaluate-setting';
 import PokemonTargetSetting from '@/components/pokemon-target-setting.vue';
+import FoodIconSelect from '@/components/form/food-icon-select.vue';
+import { getSpecialPokemonSettingName } from '@/models/simulation/special-pokemon-evaluate';
 
 const props = withDefaults(
   defineProps<{ settingConfig: any; evaluateConfig: any; isTmpEvaluate?: boolean }>(),
@@ -18,6 +20,23 @@ const skillListWithEnergySetting = computed(() =>
   Skill.list.filter((skill) => skill.evaluateEnergy != null),
 );
 const pokemonList = computed(() => Pokemon.nameSortList);
+
+const specialPokemonList = Pokemon.list
+  .filter((pokemon) => pokemon.kaihou)
+  // ミュウはスキルごとに定義されているが、食材設定は先頭の定義で共通化する。
+  .filter(
+    (pokemon, index, list) =>
+      pokemon.no !== 151 || index === list.findIndex((candidate) => candidate.no === 151),
+  )
+  .map((pokemon) => {
+    const foodSelectList = [0, 1, 2].map((index) =>
+      pokemon.foodList.filter((food) => food.numList[index] != null),
+    );
+    return {
+      name: getSpecialPokemonSettingName(pokemon),
+      foodSelectList,
+    };
+  });
 
 function addEvaluateRule() {
   props.evaluateConfig.ruleList.push(createEvaluateRule());
@@ -92,51 +111,16 @@ const maxEnergyPerExp = computed(() => {
           <label>日中タップ回数</label>
           <div><InputNumber type="number" step="1" v-model="settingConfig.checkFreq" /> 回</div>
         </div>
-        <div>
-          <label>おてつだいボーナス設定</label>
-          <div class="help-bonus-setting">
-            <div>
-              <label>本人がおてボ持ちの時</label>
-              <InputNumber
-                type="number"
-                class="w-40px"
-                v-model="evaluateConfig.teamHelpBonus"
-                step="1"
-                min="0"
-                max="4"
-              />
-              匹
-            </div>
-            <div>
-              <label>そうでない時</label>
-              <InputNumber
-                type="number"
-                class="w-40px"
-                v-model="evaluateConfig.teamHelpBonusWithoutSelf"
-                step="1"
-                min="0"
-                max="4"
-              />
-              匹
-            </div>
-            <div>
-              <label>おてボ以外の短縮幅</label>
-              <InputNumber
-                type="number"
-                class="w-40px"
-                v-model="evaluateConfig.teamHelpBonusBase"
-                step="1"
-                min="0"
-                max="21"
-              />
-              %
-            </div>
+        <div v-if="!props.isTmpEvaluate">
+          <label>厳選レベル</label>
+          <div class="flex-row-start-center gap-5px">
+            <InputCheckbox
+              v-for="lv in [10, 25, 30, 50, 60, 70, 80]"
+              v-model="evaluateConfig.levelList[lv]"
+              >{{ lv }}</InputCheckbox
+            >
           </div>
-          <small>
-            自分以外のチーム内のおてつだいボーナス持ちの匹数を指定します。<br />
-            3匹にすると、おてボ＋おてスピMが最も高く評価されます。<br>
-            おてつだいボーナスを重視して厳選している場合は、「そうでない時」の設定値を低くすると差をつけられます。
-          </small>
+          <small>どのLv時点の評価で厳選するか設定します。</small>
         </div>
         <div>
           <label>銀種前提厳選</label>
@@ -150,17 +134,6 @@ const maxEnergyPerExp = computed(() => {
             >
           </div>
           <small>銀種を使うサブスキルを設定してください。</small>
-        </div>
-        <div v-if="!props.isTmpEvaluate">
-          <label>厳選レベル</label>
-          <div class="flex-row-start-center gap-5px">
-            <InputCheckbox
-              v-for="lv in [10, 25, 30, 50, 60, 70, 80]"
-              v-model="evaluateConfig.levelList[lv]"
-              >{{ lv }}</InputCheckbox
-            >
-          </div>
-          <small>どのLv時点の評価で厳選するか設定します。</small>
         </div>
       </SettingList>
     </ToggleArea>
@@ -265,6 +238,72 @@ const maxEnergyPerExp = computed(() => {
             </small></div
         ></SettingList>
       </div>
+    </ToggleArea>
+
+    <ToggleArea open>
+      <template #headerText>おてつだいボーナス評価</template>
+        <DesignTable>
+          <thead>
+            <tr>
+              <th></th>
+              <th>設定</th>
+              <th>備考</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>本人がおてボ持ちの時</th>
+              <td>
+                <InputNumber
+                  type="number"
+                  class="w-40px"
+                  v-model="evaluateConfig.teamHelpBonus"
+                  step="1"
+                  min="0"
+                  max="4"
+                />
+                匹
+              </td>
+              <td>
+                3匹にすると、おてボ＋おてスピMが最も高く評価されます。
+              </td>
+            </tr>
+            <tr>
+              <th>そうでない時</th>
+              <td>
+                <InputNumber
+                  type="number"
+                  class="w-40px"
+                  v-model="evaluateConfig.teamHelpBonusWithoutSelf"
+                  step="1"
+                  min="0"
+                  max="4"
+                />
+                匹
+              </td>
+              <td>
+                「本人がおてボ持ちの時」より低い数値を設定すると、おてボをより高く評価できます。
+              </td>
+            </tr>
+            <tr>
+              <th>おてボ以外の短縮幅</th>
+              <td>
+                <InputNumber
+                  type="number"
+                  class="w-40px"
+                  v-model="evaluateConfig.teamHelpBonusBase"
+                  step="1"
+                  min="0"
+                  max="21"
+                />
+                %
+              </td>
+              <td>
+                普段よく採用しているおてつだいスピードS(7%)＋M(14%)の平均値を設定してください。推奨値は14%です。<br />
+              </td>
+            </tr>
+          </tbody>
+        </DesignTable>
     </ToggleArea>
 
     <ToggleArea open>
@@ -681,6 +720,36 @@ const maxEnergyPerExp = computed(() => {
       <FormButton class="mt-10px" type="button" @click="addEvaluateRule">設定を追加</FormButton>
     </ToggleArea>
 
+    <ToggleArea v-if="!isTmpEvaluate" open>
+      <template #headerText>特別なポケモンの設定</template>
+      <p class="supplement-note">
+        1枠目は選択必須です。2・3枠目は選択中の食材をもう一度押すと未選択にできます。
+      </p>
+      <div class="flex-column gap-10px mt-10px">
+        <SettingGroup
+          v-for="pokemon in specialPokemonList"
+          :key="pokemon.name"
+          :title="pokemon.name"
+        >
+          <SettingList>
+            <div
+              v-for="(foodList, index) in pokemon.foodSelectList"
+              :key="index"
+              class="special-pokemon-food-slot"
+            >
+              <label>{{ index + 1 }}枠目（{{ index === 0 ? '必須' : '任意' }}）</label>
+              <FoodIconSelect
+                v-model="evaluateConfig.specialPokemonFoodList[pokemon.name][index]"
+                :food-list="foodList.map((food) => food.name)"
+                :food-num-list="foodList.map((food) => food.numList[index])"
+                :allow-unselect="index > 0"
+              />
+            </div>
+          </SettingList>
+        </SettingGroup>
+      </div>
+    </ToggleArea>
+
     <ToggleArea open>
       <template #headerText>
         スキルエナジー設定
@@ -741,6 +810,10 @@ const maxEnergyPerExp = computed(() => {
 }
 .toggle-area {
   width: 100%;
+}
+.special-pokemon-food-slot {
+  flex: 1 1 280px;
+  min-width: 0;
 }
 .design-table-scroll {
   max-width: 100%;

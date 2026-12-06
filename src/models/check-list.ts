@@ -19,6 +19,7 @@ export function withMintChecked(
   );
   return {
     ...normal,
+    bestScoreMap: combined.bestScoreMap,
     targetPokemonList: excludeMintFromField ? combined.targetPokemonList : normal.targetPokemonList,
     dataList: combined.dataList.map((row: any) => ({
       ...row,
@@ -232,6 +233,7 @@ export class CheckList {
 
     // 事前整理
     const foodScorePokemonMap: Record<string, any[]> = {};
+    const bestScoreMap: Record<string, number> = {};
     const targetLvList = this.lvList.filter((x) => x <= config.summary.checklist.food.borderLv);
     for (const simulatedPokemon of simulatedPokemonList) {
       for (const lv of targetLvList) {
@@ -243,6 +245,10 @@ export class CheckList {
               if (foodNumList[index] == null) return;
 
               const score = foodNumList[index];
+              // 厳選対象にしていない食材も、グラフにはボックスの最良値を表示する。
+              if (Number.isFinite(score)) {
+                bestScoreMap[food.name] = Math.max(bestScoreMap[food.name] ?? score, score);
+              }
               if (score == null || score == 0) return;
               if (foodScorePokemonMap[food.name] == null) foodScorePokemonMap[food.name] = [];
               foodScorePokemonMap[food.name].push({
@@ -343,6 +349,7 @@ export class CheckList {
 
     return {
       dataList: result,
+      bestScoreMap,
       columnList: [
         { key: 'food', name: '厳選対象', type: String, convert: (x) => x.food.name ?? '' },
         {
@@ -381,6 +388,7 @@ export class CheckList {
 
     // 事前整理
     const skillScorePokemonMap: Record<string, any[]> = {};
+    const bestScoreMap: Record<string, number> = {};
     const targetLvList = this.lvList.filter((x) => x <= config.summary.checklist.skill.borderLv);
     for (const simulatedPokemon of simulatedPokemonList) {
       for (const lv of targetLvList) {
@@ -388,6 +396,10 @@ export class CheckList {
           if (Pokemon.map[name]) {
             const skillName = Pokemon.map[name].skill.name;
             const score = skill.value;
+            // 厳選対象やスキルとくい限定の設定にかかわらず最良値を保持する。
+            if (Number.isFinite(score)) {
+              bestScoreMap[skillName] = Math.max(bestScoreMap[skillName] ?? score, score);
+            }
             if (skillScorePokemonMap[skillName] == null) skillScorePokemonMap[skillName] = [];
             skillScorePokemonMap[skillName].push({
               score,
@@ -475,6 +487,7 @@ export class CheckList {
 
     return {
       dataList: result,
+      bestScoreMap,
       columnList: [
         { key: 'skill', name: '厳選対象', type: String, convert: (x) => x.skill.name ?? '' },
         {

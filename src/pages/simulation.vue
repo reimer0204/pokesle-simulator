@@ -1,7 +1,11 @@
 <script setup lang="ts">
+import { mdiShareVariant } from '@mdi/js';
 import { getFieldSetting, getResearchShardToEnergy } from '../models/field-setting';
+import BaseAlert from '../components/alert/base-alert.vue';
 import CommonSetting from '../components/common-setting.vue';
 import EditPokemonPopup from '../components/pokemon-edit-popup.vue';
+import FoodBagReadPopup from '../components/food-bag-read-popup.vue';
+import { captureAndroidFoodBag } from '../models/ocr/android-food-bag-reader';
 import NatureInfo from '../components/status/nature-info.vue';
 import AsyncWatcherArea from '../components/util/async-watcher-area.vue';
 import SettingList from '../components/util/setting-list.vue';
@@ -26,15 +30,27 @@ const props = defineProps({
 
 let evaluateTableLoaded = ref(false);
 let evaluateTable;
-const evaluateTablePromise = (async () => {
-  evaluateTableLoaded.value = false;
-  evaluateTable = await EvaluateTable.load(config);
-  evaluateTableLoaded.value = true;
-})();
+let evaluateTablePromise;
+let evaluateTableRequest = 0;
+watch(
+  () => [config.version.evaluateTable, config.sleepTime, config.checkFreq],
+  () => {
+    const request = ++evaluateTableRequest;
+    evaluateTablePromise = (async () => {
+      evaluateTableLoaded.value = false;
+      const loaded = await EvaluateTable.load(config);
+      if (request !== evaluateTableRequest) return;
+      evaluateTable = loaded;
+      evaluateTableLoaded.value = true;
+    })();
+  },
+  { immediate: true },
+);
 const asyncWatcher = AsyncWatcher.init();
 const $emit = defineEmits(['close']);
 
 // シミュレーション設定
+const weekdayList = ['月曜', '火曜', '水曜', '木曜', '金曜', '土曜', '日曜'];
 const targetDay = ref(
   props.defaultTargetDay ??
     (new Date().getHours() < 12 ? (new Date().getDay() + 6) % 7 : new Date().getDay()),
@@ -43,116 +59,103 @@ const targetHour = ref(24);
 const initialCookingChange = ref(0);
 const initialCookingPowerUp = ref(0);
 const beforeEnergy = ref(0);
-const foodBagImageInput = ref<HTMLInputElement | null>(null);
-const foodBagReading = ref(false);
-const foodBagCaptureRunning = ref(false);
-const foodBagReadStatus = ref('');
-const foodBagBusy = computed(() => foodBagReading.value || foodBagCaptureRunning.value);
-let foodBagCaptureId = 0;
-
-const adbScreenshotProtocolUrl = 'pokesle-adb-screenshot://capture';
+const foodBagImageInput = ref<{ click: () => void } | null>(null);
+const foodBagBusy = ref(false);
+let closeFoodBagPopup: (() => void) | undefined;
 
 const loadedPokemonBoxList = ref(PokemonBox.list);
+
+function resetFoodQuantities() {
+  for (const food of Food.list) config.foodDefaultNum[food.name] = 0;
+}
 
 function selectFoodBagImage() {
   foodBagImageInput.value?.click();
 }
 
 async function readFoodBagImageSource(image: Blob) {
-  foodBagReading.value = true;
-  foodBagReadStatus.value = '食材バッグのスクショを読み取っています';
-  let reader: InstanceType<
-    (typeof import('@/models/ocr/food-bag-image-reader'))['default']
-  > | null = null;
+  // OCRライブラリは読み取り時だけ読み込む。
+  const { default: FoodBagImageReader } = await import('@/models/ocr/food-bag-image-reader');
+  const reader = new FoodBagImageReader();
   try {
-    // OCRライブラリをシミュレーション画面の初期表示へ含めないため、スクリーンショット選択時だけ読み込む。
-    const { default: FoodBagImageReader } = await import('@/models/ocr/food-bag-image-reader');
-    reader = new FoodBagImageReader();
-    const result = await reader.read(image);
+    return await reader.read(image);
+  } finally {
+    await reader.terminate();
+  }
+}
+
+async function readFoodBag(
+  getImage: (
+    signal: AbortSignal,
+    onStatus: (message: string) => void,
+    onFailedFrame: (image: Blob) => void,
+  ) => Promise<Blob>,
+  message: string,
+) {
+  if (foodBagBusy.value) return;
+
+  const state = reactive({ message, detail: '', imageUrl: '', error: '' });
+  const popup = Popup.show(FoodBagReadPopup, { state });
+  const controller = new AbortController();
+  foodBagBusy.value = true;
+  closeFoodBagPopup = () => {
+    if (controller.signal.aborted) return;
+    controller.abort();
+    popup.popup.close();
+  };
+  void popup.then(() => {
+    controller.abort();
+    if (state.imageUrl) URL.revokeObjectURL(state.imageUrl);
+    closeFoodBagPopup = undefined;
+    foodBagBusy.value = false;
+  });
+
+  try {
+    const image = await getImage(
+      controller.signal,
+      (detail) => {
+        state.detail = detail;
+      },
+      (frame) => {
+        state.imageUrl = URL.createObjectURL(frame);
+      },
+    );
+    if (controller.signal.aborted) return;
+    state.imageUrl = URL.createObjectURL(image);
+    state.message = 'スクリーンショットから食材数を取得しています';
+    state.detail = '';
+
+    const result = await readFoodBagImageSource(image);
+    if (controller.signal.aborted) return;
+    if (result.foodList.length === 0) {
+      throw new Error('スクリーンショットから食材数を読み取れませんでした。');
+    }
     const foodNumMap = new Map(result.foodList.map((food) => [food.name, food.num]));
     for (const food of Food.list) config.foodDefaultNum[food.name] = foodNumMap.get(food.name) ?? 0;
-    // OCR結果を確認・編集できる入力欄へ反映するため、無制限表示を解除する。
     config.foodUnlimited = false;
-    foodBagReadStatus.value = `${result.foodList.length}種類の食材を読み取りました`;
-    return result.foodList.length;
+    closeFoodBagPopup?.();
+    simulation();
   } catch (exception) {
+    if (controller.signal.aborted) return;
     console.error(exception);
-    foodBagReadStatus.value =
-      exception instanceof Error
-        ? exception.message
-        : '食材バッグのスクショを読み取れませんでした。';
-    return 0;
-  } finally {
-    await reader?.terminate();
-    foodBagReading.value = false;
+    state.error =
+      (exception instanceof Error ? exception.message : String(exception ?? '')) ||
+      '食材バッグのスクショを読み取れませんでした。';
   }
 }
 
 async function readFoodBagImage(event: Event) {
   const input = event.target as HTMLInputElement;
-  const image = Array.from(input.files ?? []).find((file) => file.type.startsWith('image/'));
+  const image = input.files?.[0];
   // 同じ画像を選び直した場合にもchangeが発火するよう、処理開始後に選択内容をクリアする。
   input.value = '';
   if (!image) return;
 
-  await readFoodBagImageSource(image);
+  await readFoodBag(async () => image, 'スクリーンショットから食材数を取得しています');
 }
 
-async function getClipboardImage() {
-  const clipboardItem = (await navigator.clipboard.read()).find((item) =>
-    item.types.some((type) => type.startsWith('image/')),
-  );
-  const imageType = clipboardItem?.types.find((type) => type.startsWith('image/'));
-  return clipboardItem && imageType ? await clipboardItem.getType(imageType) : null;
-}
-
-async function captureFoodBagFromPhone() {
-  if (!navigator.clipboard?.read || !navigator.clipboard?.writeText) {
-    foodBagReadStatus.value = 'このブラウザはスマートフォンからの画像取得に対応していません。';
-    return;
-  }
-
-  try {
-    // 古い画像を読み取らないよう、ADBツールが画像を書き込むまでクリップボードを識別用テキストにする。
-    await navigator.clipboard.writeText(`pokesle-adb-screenshot:${Date.now()}`);
-  } catch {
-    foodBagReadStatus.value = 'クリップボードへの書き込みが許可されていません。';
-    return;
-  }
-
-  const captureId = ++foodBagCaptureId;
-  foodBagCaptureRunning.value = true;
-  foodBagReadStatus.value = 'スマートフォンのスクショを取得しています（10秒）';
-  window.location.href = adbScreenshotProtocolUrl;
-
-  let clipboardError = false;
-  try {
-    for (let count = 1; count <= 10; count++) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
-      if (captureId != foodBagCaptureId) return;
-
-      try {
-        const image = await getClipboardImage();
-        if (image) {
-          const foodNum = await readFoodBagImageSource(image);
-          if (foodNum > 0 && captureId == foodBagCaptureId) {
-            foodBagReadStatus.value = `${foodNum}種類の食材を読み取り、シミュレーションを開始します`;
-            simulation();
-          }
-          return;
-        }
-      } catch {
-        clipboardError = true;
-      }
-
-      foodBagReadStatus.value = `スマートフォンのスクショを待っています（${10 - count}秒）`;
-    }
-    foodBagReadStatus.value = clipboardError
-      ? 'クリップボードの読み取りが許可されていないか、10秒以内に画像を取得できませんでした。'
-      : '10秒以内にスマートフォンのスクショを取得できませんでした。';
-  } finally {
-    if (captureId == foodBagCaptureId) foodBagCaptureRunning.value = false;
-  }
+function captureFoodBagFromPhone() {
+  return readFoodBag(captureAndroidFoodBag, 'スマートフォンからスクリーンショットを取得しています');
 }
 
 const filterResult = computed(() =>
@@ -182,9 +185,136 @@ const requireText = computed(() => {
 });
 
 // シミュレーション実施関連
-const simulationResult = ref({
-  teamList: [],
-});
+const LAST_SIMULATION_RESULT_KEY = 'team-simulation-last-result-v1';
+type SimulationResult = {
+  teamList: any[];
+  day?: number | null;
+  completedAt?: number;
+  simulation: Pick<
+    typeof config.simulation,
+    'fix' | 'fixResourceMode' | 'field' | 'berryList' | 'cookingWeight'
+  >;
+  fieldBonus: number;
+};
+
+function loadLastSimulationResult(): SimulationResult | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_SIMULATION_RESULT_KEY) ?? 'null');
+    if (
+      Array.isArray(saved?.teamList) &&
+      saved.teamList.every(
+        (team) => Array.isArray(team?.pokemonList) && Array.isArray(team.cookingList),
+      ) &&
+      Array.isArray(saved.simulation?.berryList) &&
+      Number.isFinite(saved.simulation.cookingWeight) &&
+      Number.isFinite(saved.fieldBonus)
+    ) {
+      return saved;
+    }
+  } catch {
+    // 保存結果が読み込めない場合は初期表示に戻す。
+  }
+  return null;
+}
+
+const lastSimulationResult = loadLastSimulationResult();
+const lastSimulationDate = new Date(lastSimulationResult?.completedAt ?? NaN);
+const lastSimulationTime = Number.isFinite(lastSimulationDate.getTime())
+  ? new Intl.DateTimeFormat('ja-JP', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(lastSimulationDate)
+  : null;
+const showingLastSimulationResult = ref(lastSimulationResult !== null);
+const simulationResult = ref<SimulationResult>(
+  lastSimulationResult ?? {
+    teamList: [],
+    simulation: config.simulation,
+    fieldBonus: 0,
+  },
+);
+
+function setSimulationResult(teamList: SimulationResult['teamList'], customConfig: typeof config) {
+  const { fix, fixResourceMode, field, berryList, cookingWeight } = customConfig.simulation;
+  const result = {
+    teamList,
+    day: customConfig.teamSimulation.day ?? null,
+    completedAt: Date.now(),
+    simulation: { fix, fixResourceMode, field, berryList, cookingWeight },
+    fieldBonus: getFieldSetting(customConfig).bonus,
+  };
+  simulationResult.value = result;
+  showingLastSimulationResult.value = false;
+  try {
+    localStorage.setItem(LAST_SIMULATION_RESULT_KEY, JSON.stringify(result));
+  } catch {
+    // 保存できなくても今回の結果は表示する。
+  }
+}
+
+function getCookingCounts(cookingList: { cooking: { name: string } }[]) {
+  const counts = new Map<string, number>();
+  for (const { cooking } of cookingList) {
+    counts.set(cooking.name, (counts.get(cooking.name) ?? 0) + 1);
+  }
+  return [...counts].sort(([, a], [, b]) => b - a);
+}
+
+const shareStatus = shallowRef<{ result: SimulationResult['teamList'][number]; message: string }>();
+
+function getTeamShareText(result: SimulationResult['teamList'][number]) {
+  const { day, simulation } = simulationResult.value;
+  const period = day === null ? '今週' : (weekdayList[day ?? targetDay.value] ?? '今週');
+  const field = Field.map[simulation.field];
+  const berryText = field?.berryOptionList?.some((options) => options.length > 1)
+    ? `(${simulation.berryList.join('/')})`
+    : '';
+  const pokemonText = result.pokemonList
+    .filter((pokemon) => pokemon.base.name !== 'ナイトキャップピカチュウ')
+    .map((pokemon) => `${pokemon.base.name}Lv${pokemon.lv}`)
+    .join('/');
+  const cookingText = getCookingCounts(result.cookingList)
+    .map(([name, count]) => `${name}×${count}`)
+    .join('/');
+  return [
+    `■${period}のチーム`,
+    simulation.field + berryText,
+    pokemonText,
+    cookingText,
+    `スコア：${Math.round(result.score).toLocaleString()}`,
+    '',
+    'https://reimer0204.github.io/pokesle-simulator',
+  ].join('\n');
+}
+
+function shareTeamOnX(result: SimulationResult['teamList'][number]) {
+  const text = encodeURIComponent(getTeamShareText(result));
+  window.open(`https://x.com/intent/tweet?text=${text}`, '_blank', 'noopener,noreferrer');
+}
+
+async function shareTeam(result: SimulationResult['teamList'][number]) {
+  const text = getTeamShareText(result);
+  shareStatus.value = undefined;
+  try {
+    if (navigator.share) {
+      await navigator.share({ text });
+      return;
+    }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(text);
+    shareStatus.value = { result, message: 'コピーしました' };
+  } catch {
+    shareStatus.value = { result, message: '共有テキストをコピーできませんでした' };
+  }
+}
 
 function getHelpSpeedFormula(pokemon, simulationConfig) {
   const subSkillSpeedBonus =
@@ -215,7 +345,7 @@ function getHelpSpeedFormula(pokemon, simulationConfig) {
 const pokemonMultiWorker = new MultiWorker(PokemonListSimulator, config.workerNum);
 const teamMultiWorker = new MultiWorker(TeamSimulator, config.workerNum);
 onBeforeUnmount(() => {
-  foodBagCaptureId++;
+  closeFoodBagPopup?.();
   pokemonMultiWorker.close();
   teamMultiWorker.close();
 });
@@ -348,11 +478,7 @@ async function simulation() {
       ) {
         const top = filteredTargetPokemonList.find((x) => x.base.type == berry.type);
         if (!top) {
-          simulationResult.value = {
-            targetDay: customConfig.teamSimulation.day,
-            teamList: [],
-            config: customConfig,
-          };
+          setSimulationResult([], customConfig);
           return;
         }
         targetPokemonList.push(top);
@@ -424,11 +550,7 @@ async function simulation() {
       },
     );
 
-    simulationResult.value = {
-      targetDay: customConfig.teamSimulation.day,
-      teamList: bestResult,
-      config: customConfig,
-    };
+    setSimulationResult(bestResult, customConfig);
   });
 
   gtag('event', 'simulation_team');
@@ -686,7 +808,11 @@ async function showEditPopup(pokemon) {
               <InputCheckbox v-model="config.teamSimulation.showFoodBagPhoneCapture"
                 >食材数をスマホから読み取るボタンを表示</InputCheckbox
               >
-              <small>Android端末限定でかつ<a href="android-screenshot-to-clipboard.zip" target="_blank">専用exe</a>の導入、およびChrome/Edgeが必要です</small>
+              <small
+                >Android端末限定でかつ<a href="android-screenshot-to-clipboard.zip" target="_blank"
+                  >最新版の専用exe</a
+                >の導入、およびChrome/Edgeが必要です</small
+              >
             </td>
           </tr>
         </SettingTable>
@@ -705,13 +831,9 @@ async function showEditPopup(pokemon) {
           <div>
             <InputSelect v-model.number="targetDay">
               <option value="-1">1週間</option>
-              <option value="0">月曜</option>
-              <option value="1">火曜</option>
-              <option value="2">水曜</option>
-              <option value="3">木曜</option>
-              <option value="4">金曜</option>
-              <option value="5">土曜</option>
-              <option value="6">日曜</option>
+              <option v-for="(weekday, day) in weekdayList" :key="day" :value="day">
+                {{ weekday }}
+              </option>
             </InputSelect>
           </div>
         </div>
@@ -847,50 +969,51 @@ async function showEditPopup(pokemon) {
                   <InputNumber v-else type="number" class="w-40px" :model-value="9999" disabled />
                 </div>
               </div>
-              <div>
+              <div class="flex-row-start-center flex-wrap gap-5px">
+                <FormButton
+                  type="button"
+                  :disabled="config.foodUnlimited"
+                  @click="resetFoodQuantities"
+                >
+                  すべて0にする
+                </FormButton>
                 <InputCheckbox v-model="config.foodUnlimited">食材無制限</InputCheckbox>
               </div>
-              <div class="flex-row-end-center">
-                <InputFile
-                  ref="foodBagImageInput"
-                  class="food-bag-image-input"
-                  type="file"
-                  accept="image/*"
-                  @change="readFoodBagImage"
-                />
-                <FormButton
-                  v-if="!config.teamSimulation.showFoodBagPhoneCapture"
-                  type="button" :disabled="foodBagBusy" @click="selectFoodBagImage"
-                >
-                  {{ foodBagReading ? '食材バッグを読取中…' : '食材バッグのスクショから読取' }}
-                </FormButton>
-                <FormButton
-                  v-if="config.teamSimulation.showFoodBagPhoneCapture"
-                  type="button"
-                  :disabled="foodBagBusy"
-                  @click="captureFoodBagFromPhone"
-                >
-                  {{ foodBagCaptureRunning ? 'スマホ画面を取得中…' : 'スマホ画面から読取' }}
-                </FormButton>
-              </div>
-              <small
-                v-if="foodBagReadStatus"
-                style="grid-column: span 3"
-                class="text-align-right"
-                >{{ foodBagReadStatus }}</small
-              >
             </div>
           </div>
         </div>
       </SettingList>
 
-      <FormButton class="execute" @click="simulation">シミュレーション実行</FormButton>
+      <div class="flex-row-start-center flex-wrap gap-5px">
+        <FormButton class="execute" :disabled="foodBagBusy" @click="simulation">
+          シミュレーション実行
+        </FormButton>
+        <InputFile ref="foodBagImageInput" hidden accept="image/*" @change="readFoodBagImage" />
+        <FormButton type="button" :disabled="foodBagBusy" @click="selectFoodBagImage">
+          食材バッグのスクショから読取
+        </FormButton>
+        <FormButton
+          v-if="config.teamSimulation.showFoodBagPhoneCapture"
+          type="button"
+          :disabled="foodBagBusy"
+          @click="captureFoodBagFromPhone"
+        >
+          スマホ画面から読取
+        </FormButton>
+      </div>
 
       <AsyncWatcherArea
-        class="flex-column-start-stretch w-100 gap-20px simulation-result"
+        class="flex-column-start-stretch w-100 simulation-result"
         :asyncWatcher="asyncWatcher"
       >
-        <div class="scroll-area flex-column-start-stretch w-100 gap-20px">
+        <div class="scroll-area flex-column-start-stretch w-100 gap-10px">
+          <BaseAlert v-if="showingLastSimulationResult">
+            {{
+              lastSimulationTime
+                ? `現在表示されているのは前回(${lastSimulationTime})の実行結果です。`
+                : '現在表示されているのは前回の実行結果です。'
+            }}
+          </BaseAlert>
           <template v-for="(result, i) in simulationResult.teamList">
             <ToggleArea :open="i == 0" class="w-100">
               <template #headerText>
@@ -905,7 +1028,96 @@ async function showEditPopup(pokemon) {
                   追加ゆめのかけらにはリサーチイベントによる増減分を含み、分母にはイベント適用前のリサーチ分とランク上限時のEXP変換分を使います。
                 "
                 />
+                <span class="ml-5px mr-5px flex-row-end-stretch gap-5px flex-10">
+                  <FormButton
+                    class="share-button flex-row-start-center"
+                    type="button"
+                    aria-label="Xで共有"
+                    title="Xで共有"
+                    @click.stop="shareTeamOnX(result)"
+                  >
+                    <img class="share-icon" src="@/img/x.svg" alt="" />
+                  </FormButton>
+                  <FormButton
+                    class="share-button flex-row-start-center gap-5px"
+                    type="button"
+                    @click.stop="shareTeam(result)"
+                  >
+                    <svg class="share-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path :d="mdiShareVariant" fill="currentColor" />
+                    </svg>
+                    共有
+                  </FormButton>
+                </span>
+                <span v-if="shareStatus?.result === result" class="ml-5px" role="status">
+                  {{ shareStatus.message }}
+                </span>
               </template>
+
+              <div class="mobile-result-summary gap-10px">
+                <SettingGroup title="編成">
+                  <div class="flex-column-start-stretch gap-10px">
+                    <template v-for="(pokemon, index) in result.pokemonList" :key="index">
+                      <section
+                        v-if="pokemon.base.name != 'ナイトキャップピカチュウ'"
+                        class="mobile-pokemon"
+                      >
+                        <div class="flex-row-start-center gap-5px mobile-pokemon-name">
+                          <span>{{ index + 1 }}:</span>
+                          <NameLabel :pokemon="pokemon" />
+                          <template v-if="pokemon.box?.fix == 1">(固定)</template>
+                          <svg
+                            v-if="!showingLastSimulationResult && pokemon.box?.index"
+                            viewBox="0 0 100 100"
+                            width="16"
+                            @click="showEditPopup(pokemon)"
+                            class="flex-00"
+                          >
+                            <path
+                              d="M0,100 L0,80 L60,20 L80,40 L20,100z M65,15 L80,0 L100,20 L85,35z"
+                              fill="#888"
+                            />
+                          </svg>
+                        </div>
+                        <dl class="mobile-pokemon-info">
+                          <dt>Lv</dt>
+                          <dd><LvLabel :pokemon="pokemon" /></dd>
+                          <template
+                            v-if="
+                              simulationResult.simulation.fix &&
+                              simulationResult.simulation.fixResourceMode != 0
+                            "
+                          >
+                            <dt>使用アメ</dt>
+                            <dd>{{ pokemon.useCandy?.toLocaleString() }}</dd>
+                            <dt>使用ゆめのかけら</dt>
+                            <dd>{{ pokemon.useShard?.toLocaleString() }}</dd>
+                          </template>
+                          <dt>食材</dt>
+                          <dd><FoodList :pokemon="pokemon" /></dd>
+                          <dt>サブスキル</dt>
+                          <dd><SubSkillLabelList :pokemon="pokemon" /></dd>
+                          <dt>せいかく</dt>
+                          <dd><NatureInfo :nature="pokemon.nature" /></dd>
+                        </dl>
+                      </section>
+                    </template>
+                  </div>
+                </SettingGroup>
+                <SettingGroup title="作る料理">
+                  <div class="flex-column-start-stretch gap-5px">
+                    <div
+                      v-for="[name, num] in getCookingCounts(result.cookingList)"
+                      :key="name"
+                      class="mobile-cooking-count"
+                    >
+                      <span>{{ name }}</span
+                      ><span>{{ num }}食</span>
+                    </div>
+                    <div v-if="result.cookingList.length == 0">なし</div>
+                  </div>
+                </SettingGroup>
+              </div>
 
               <div class="result-table-scroll">
                 <DesignTable>
@@ -929,8 +1141,8 @@ async function showEditPopup(pokemon) {
                         class="vertical"
                         :rowspan="
                           (config.teamSimulation.result.detail ? 13 : 10) +
-                          (simulationResult.config.simulation.fix &&
-                          simulationResult.config.simulation.fixResourceMode != 0
+                          (simulationResult.simulation.fix &&
+                          simulationResult.simulation.fixResourceMode != 0
                             ? 2
                             : 0)
                         "
@@ -943,7 +1155,7 @@ async function showEditPopup(pokemon) {
                           <NameLabel :pokemon="pokemon" />
                           <template v-if="pokemon.box?.fix == 1">(固定)</template>
                           <svg
-                            v-if="pokemon.box?.index"
+                            v-if="!showingLastSimulationResult && pokemon.box?.index"
                             viewBox="0 0 100 100"
                             width="16"
                             @click="showEditPopup(pokemon)"
@@ -966,8 +1178,8 @@ async function showEditPopup(pokemon) {
 
                     <template
                       v-if="
-                        simulationResult.config.simulation.fix &&
-                        simulationResult.config.simulation.fixResourceMode != 0
+                        simulationResult.simulation.fix &&
+                        simulationResult.simulation.fixResourceMode != 0
                       "
                     >
                       <tr>
@@ -1017,7 +1229,7 @@ async function showEditPopup(pokemon) {
                         <template v-if="pokemon.base.name != 'ナイトキャップピカチュウ'">
                           <template
                             v-for="formula in [
-                              getHelpSpeedFormula(pokemon, simulationResult.config.simulation),
+                              getHelpSpeedFormula(pokemon, simulationResult.simulation),
                             ]"
                           >
                             <span class="fs-10px">
@@ -1145,13 +1357,7 @@ async function showEditPopup(pokemon) {
                       <td :colspan="result.pokemonList.length">
                         <template v-if="!config.teamSimulation.result.detail">
                           {{
-                            Object.entries(
-                              result.cookingList.reduce(
-                                (a, x) => ((a[x.cooking.name] = (a[x.cooking.name] ?? 0) + 1), a),
-                                {},
-                              ),
-                            )
-                              .sort(([aName, aNum], [bName, bNum]) => bNum - aNum)
+                            getCookingCounts(result.cookingList)
                               .map(([name, num]) => `${name}x${num}`)
                               .join(' / ')
                           }}
@@ -1168,8 +1374,9 @@ async function showEditPopup(pokemon) {
                               >＋
                               {{ Math.round(cooking.addEnergy).toLocaleString() }}(追加)</template
                             >
-                            ) × {{ Math.round(config.simulation.cookingWeight * 100) }}%(設定) ＝
-                            {{ Math.round(cooking.energy).toLocaleString() }}エナジー
+                            ) ×
+                            {{ Math.round(simulationResult.simulation.cookingWeight * 100) }}%(設定)
+                            ＝ {{ Math.round(cooking.energy).toLocaleString() }}エナジー
                           </div>
                         </template>
                       </td>
@@ -1199,7 +1406,7 @@ async function showEditPopup(pokemon) {
                       <td :colspan="result.pokemonList.length + 1" class="text-align-right">
                         {{
                           Math.round(
-                            result.rawEnergy * (1 + getFieldSetting(config).bonus / 100),
+                            result.rawEnergy * (1 + simulationResult.fieldBonus / 100),
                           ).toLocaleString()
                         }}
                       </td>
@@ -1262,9 +1469,9 @@ async function showEditPopup(pokemon) {
               </div>
             </ToggleArea>
           </template>
-          <template v-if="simulationResult.teamList.length == 0">
-            シミュレーション実行ボタンを押してください
-          </template>
+          <BaseAlert v-if="simulationResult.teamList.length == 0">
+            シミュレーションの結果がここに表示されます
+          </BaseAlert>
         </div>
       </AsyncWatcherArea>
     </div>
@@ -1305,10 +1512,6 @@ async function showEditPopup(pokemon) {
     input {
       margin-right: 10px;
     }
-
-    .food-bag-image-input {
-      display: none;
-    }
   }
 
   .simulation-content {
@@ -1333,12 +1536,26 @@ async function showEditPopup(pokemon) {
       max-width: 1100px;
     }
 
+    .share-button {
+      font-size: 1rem;
+    }
+
+    .share-icon {
+      width: 1em;
+      height: 1em;
+      margin: 0;
+    }
+
+    .mobile-result-summary {
+      display: none;
+    }
+
     .result-table-scroll {
       max-width: 100%;
       overflow-x: auto;
     }
 
-    table {
+    .result-table-scroll table {
       --result-first-header-column-width: 60px;
       --result-second-header-column-width: 90px;
       width: max-content;
@@ -1471,6 +1688,53 @@ async function showEditPopup(pokemon) {
     .simulation-result {
       flex: 0 0 auto;
       overflow: visible;
+
+      .mobile-result-summary {
+        display: flex;
+        flex-direction: column;
+        margin-bottom: 10px;
+        overflow-wrap: anywhere;
+      }
+
+      .mobile-pokemon + .mobile-pokemon {
+        border-top: 1px solid var(--color-line);
+        padding-top: 10px;
+      }
+
+      .mobile-pokemon-name {
+        flex-wrap: wrap;
+        font-weight: bold;
+      }
+
+      .mobile-pokemon-info {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        gap: 5px 10px;
+        margin-top: 5px;
+
+        dt {
+          color: var(--color-muted);
+        }
+
+        dd {
+          min-width: 0;
+        }
+
+        .food-list {
+          justify-content: flex-start;
+        }
+      }
+
+      .mobile-cooking-count {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+
+        > :last-child {
+          flex-shrink: 0;
+        }
+      }
 
       .scroll-area {
         flex: 0 0 auto;

@@ -19,11 +19,16 @@ Windows のクリップボードへ画像としてコピーします。画像フ
    設定例:
    {
      "adbPath": "C:\\Android\\platform-tools\\adb.exe",
-     "serial": ""
+     "serial": "",
+     "showWindow": false
    }
 
    複数の端末を接続する場合は、serial に対象端末の ID を設定してください。
-   端末 ID は、コマンドプロンプトまたは PowerShell で「adb devices」を実行して確認できます。
+   AdbScreenshotClipboard.exe をダブルクリックすると、ADB が認識している端末の
+   一覧と接続状態を確認できます。端末 ID の横が device なら ADB で操作可能です。
+   確認後は、何かキーを押すとウィンドウを閉じます。
+   ブラウザから起動した際に補助exeのウィンドウを表示するには、showWindow を
+   true に設定してください。false または項目の省略時は、ウィンドウを開きません。
 
 ■ ブラウザから起動する準備
 

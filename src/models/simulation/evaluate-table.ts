@@ -8,6 +8,12 @@ import config from '../config.ts';
 import MultiWorker from '../multi-worker';
 import Version from '../version';
 import SubSkillCombinationWorker from '../sub-skill-combination-worker.ts?worker';
+import {
+  readEvaluateTableGeneratedAt,
+  restoreEvaluateTable,
+  saveEvaluateTable,
+  setEvaluateTableGeneratedAt,
+} from './evaluate-table-storage';
 
 const DB_NAME = 'evaluateTable';
 const DB_VERSION = 1;
@@ -103,27 +109,33 @@ export default class EvaluateTable {
           reject(false);
         };
         request.onsuccess = (event) => {
-          let result = {};
-          for (const record of request.result) {
-            if (result[record.name] === undefined) result[record.name] = {};
-            if (result[record.name][record.lv] === undefined) result[record.name][record.lv] = {};
-            result[record.name][record.lv][record.foodCombination] = {
-              energy: record.energy,
-              berry: record.berry,
-              food: record.food,
-              skill: record.skill,
-              food1: record.food1,
-              food2: record.food2,
-              food3: record.food3,
-            };
+          try {
+            resolve(restoreEvaluateTable(request.result));
+          } catch (error) {
+            reject(error);
           }
-          resolve(result);
         };
       });
       // return JSON.parse(localStorage.getItem('evaluateTable'))
     } catch (e) {
       return null;
     }
+  }
+
+  // キャッシュの可否が決まるまでテーブル本体のgetAllを開始しない。
+  static source(config) {
+    const fixedConfig = JSON.parse(JSON.stringify(config));
+    return {
+      getGeneratedAt: async () => {
+        if (!this.isEnableEvaluateTable(fixedConfig)) return null;
+        try {
+          return await readEvaluateTableGeneratedAt(await dbPromise);
+        } catch {
+          return null;
+        }
+      },
+      load: () => this.load(fixedConfig),
+    };
   }
 
   static async simulation(newConfig = null, progressCounter) {
@@ -164,9 +176,6 @@ export default class EvaluateTable {
     let pokemonList = Pokemon.list.filter(
       (pokemon) => pokemon.afterList.length == 1 && pokemon.afterList[0] == pokemon.name,
     );
-
-    // 特定のポケモンは厳選生成の対象外
-    pokemonList = pokemonList.filter((x) => !x.kaihou);
 
     // スキルが計算しやすいポケモンと、そうでないポケモンの2つに分ける
     let normalPokemonList = pokemonList.filter(
@@ -296,44 +305,7 @@ export default class EvaluateTable {
       }
     }
 
-    // localStorage.setItem('evaluateTable', JSON.stringify(result))
-
-    await new Promise(async (resolve, reject) => {
-      try {
-        const db = await dbPromise;
-        const transaction = db.transaction('evaluate', 'readwrite');
-        const store = transaction.objectStore('evaluate');
-
-        await new Promise((resolve, reject) => {
-          const clearRequest = store.clear();
-          clearRequest.onsuccess = (event) => {
-            resolve(true);
-          };
-          clearRequest.onerror = (event) => {
-            reject(false);
-          };
-        });
-
-        for (let item of result) {
-          const add = store.add({
-            keyPath: `${item.name}_${item.lv}_${item.foodCombination}`,
-            ...item,
-          });
-          add.onerror = (event) => {
-            console.error(item);
-            reject(event);
-          };
-        }
-        transaction.oncomplete = (event) => {
-          resolve(true);
-        };
-        transaction.onerror = (event) => {
-          reject(true);
-        };
-      } catch (e) {
-        reject(e);
-      }
-    });
+    await saveEvaluateTable(await dbPromise, result);
 
     multiWorker.close();
 
@@ -344,7 +316,10 @@ export default class EvaluateTable {
   // サポート系スキルの基準値は全ポケモンの集計を行わず、簡易診断設定で指定した値を使う。
   static async simulateTemporary(newConfig, pokemonName, progressCounter) {
     const fixedConfig = JSON.parse(JSON.stringify(newConfig));
-    const evaluateConfig = fixedConfig.tmpEvaluate;
+    const evaluateConfig = {
+      ...fixedConfig.tmpEvaluate,
+      specialPokemonFoodList: fixedConfig.selectEvaluate.specialPokemonFoodList,
+    };
     fixedConfig.selectEvaluate = evaluateConfig;
     fixedConfig.selectEvaluate.levelList = {
       10: false,
@@ -417,7 +392,7 @@ export default class EvaluateTable {
           }
         }
       }
-      return table;
+      return setEvaluateTableGeneratedAt(table, Date.now());
     } finally {
       subSkillCombinationWorker.close();
       multiWorker.close();

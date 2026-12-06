@@ -1,6 +1,7 @@
 <script setup>
 import Version from '../models/version';
 import config from '../models/config.ts';
+import BaseAlert from '@/components/alert/base-alert.vue';
 
 config.version.history = Version.HISTORY;
 </script>
@@ -8,7 +9,7 @@ config.version.history = Version.HISTORY;
 <template>
   <div class="page">
 
-    <div class="senden">
+    <BaseAlert>
       ポケスリシミュは広告や寄付等による収益化は一切行っていません。<br>
       もし応援していただける方がいらっしゃいましたら、作者の他の活動についてチャンネル登録やフォロー等いただけるとげんきが回復するのでよろしくお願いします🙇‍♂️<br>
       <div class="flex-row flex-wrap gap-1em mt-5px">
@@ -18,9 +19,71 @@ config.version.history = Version.HISTORY;
         <a href="https://x.com/reimer0204" target="_blank">X(その他絵)</a>
         <a href="https://misskey.io/@harezora_lueur" target="_blank">misskey.io(避難用)</a>
       </div>
-    </div>
+    </BaseAlert>
 
-    <h2 class="mt-1em">更新履歴</h2>
+    <h2 class="mt-10px">更新履歴</h2>
+
+    <HistoryItem date="2026/12/6">
+      <ul>
+        <li>
+          機能改善
+          <ul>
+            <li>
+              ミュウ・ダークライの厳選基準生成と厳選度表示に対応
+              <ul>
+                <li>基準生成の「特別なポケモンの設定」で指定した食材構成を使って評価します。</li>
+                <li>実際の食材構成とは別に評価するため、食材が未解放の個体でも厳選度を確認できます。</li>
+                <li>厳選基準の再生成をお願いします。</li>
+              </ul>
+            </li>
+            <li>ボックス画面の厳選度の計算結果を保存し、個体や設定に変更がない場合の再表示を高速化</li>
+            <li>ボックス画面の厳選度などの数値列を、最初のクリックで降順に並び替えるよう改善（番号・Lvなどを除く）</li>
+            <li>
+              Googleスプレッドシート連携に「設定も同期する」を追加
+              <ul>
+                <li>ボックスのポケモンと一緒に、厳選基準やシミュレーションなどの設定を端末間で同期できます。</li>
+                <li>
+                  連携URLを2次元コードで表示する機能も追加しました。
+                  <ul>
+                    <li>読み取った後、ブラウザのURL部分をコピーして使ってください。</li>
+                  </ul>
+                </li>
+              </ul>
+            </li>
+            <li>
+              チーム編成画面の食材読取を改善
+              <ul>
+                <li>スマホからの読取で食材バッグへの移動とスクロールを自動化し、バッグ全体を読み取れるようにしました。Android端末とWindows用の補助アプリが必要です。</li>
+                <li>読取中の画像・進行状況を表示し、スクリーンショットから読み取った場合もシミュレーションを自動実行するようにしました。</li>
+                <li>所持食材を「すべて0にする」ボタンを追加しました。</li>
+              </ul>
+            </li>
+            <li>チーム編成の前回の実行結果を保存し、画面を開き直したときに表示するよう改善</li>
+            <li>
+              チーム編成の結果に「共有」「Xで共有」を追加
+              <ul>
+                <li>メモアプリやSNSに共有しておくことで、本ツール外でも確認できるようになります。</li>
+              </ul>
+            </li>
+            <li>ポケモン編集・簡易診断などの食材選択に、各枠の獲得個数を表示</li>
+            <li>ポケモンの新規登録時の初期レベルを1に変更し、入力アシストでレベルを省略しても厳選度を確認できるよう改善</li>
+            <li>「使い方」画面と、各画面の説明を開くヘッダーの「？」ボタンを追加</li>
+            <li>
+              サイトのロゴと処理中の表示を変更し、ヘッダーのレイアウトを調整
+              <ul>
+                <li>プログラムは最近Codex頼りですが、ロゴとドット絵はちゃんと自分で作った(描いた)のでご安心ください。</li>
+              </ul>
+            </li>
+          </ul>
+        </li>
+        <li>
+          不具合修正
+          <ul>
+            <li>チェックリストの食材詳細グラフの赤線と青線が表示されないケースがある不具合を修正</li>
+          </ul>
+        </li>
+      </ul>
+    </HistoryItem>
 
     <HistoryItem date="2026/11/28">
       <ul>

@@ -26,9 +26,9 @@ async function save() {
     <DangerAlert v-else-if="!EvaluateTable.isEnableEvaluateTable(config)">睡眠時間、チェック回数が変更されたため厳選テーブルがクリアされました。</DangerAlert>
 
     <BaseAlert>
-      一部を除く全ポケモンの厳選テーブルを計算するページです。<br>
+      全ポケモンの厳選テーブルを計算するページです。<br>
       計算しておくと、ボックス画面などで厳選度が表示されるようになります。<br>
-      ※ダークライやミュウは食材の組合せが512通りあり計算量が多いため対象外です。これらの特別なポケモンは簡易診断で見てください。
+      ※ミュウとダークライは「特別なポケモンの設定」で指定した食材構成だけで計算します。手持ち個体の厳選度も、この食材構成で評価します。
     </BaseAlert>
 
     <EvaluateSetting :setting-config="editConfig" :evaluate-config="editConfig.selectEvaluate" />

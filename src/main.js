@@ -36,6 +36,8 @@ import CheckListFoodPage from './pages/check-list/food.vue';
 import CheckListFoodIndexPage from './pages/check-list/food/index.vue';
 import CheckListFoodNamePage from './pages/check-list/food/_name.vue';
 import CheckListSkillPage from './pages/check-list/skill.vue';
+import CheckListSkillIndexPage from './pages/check-list/skill/index.vue';
+import CheckListSkillNamePage from './pages/check-list/skill/_name.vue';
 import CheckListFieldPage from './pages/check-list/field.vue';
 import DataPage from './pages/data.vue';
 import DataFoodPage from './pages/data/food.vue';
@@ -44,7 +46,7 @@ import DataPokemonPage from './pages/data/pokemon.vue';
 import DataPokemonFoodPage from './pages/data/pokemon-food.vue';
 import DataPokemonSkillPage from './pages/data/pokemon-skill.vue';
 import SettingPage from './pages/setting.vue';
-import FaqPage from './pages/faq.vue';
+import UsagePage from './pages/usage.vue';
 import HistoryPage from './pages/history.vue';
 import SpecificationPage from './pages/specification.vue';
 import CreditPage from './pages/credit.vue';
@@ -84,7 +86,19 @@ const router = createRouter({
             { path: ':name', component: CheckListFoodNamePage },
           ],
         },
-        { path: 'skill', component: CheckListSkillPage },
+        {
+          path: 'skill',
+          component: CheckListSkillPage,
+          children: [
+            { path: '', component: CheckListSkillIndexPage },
+            { path: 'index', component: CheckListSkillIndexPage },
+            { path: 'graph/:name?', component: CheckListSkillNamePage },
+            {
+              path: ':name',
+              redirect: (to) => `/check-list/skill/graph/${encodeURIComponent(to.params.name)}`,
+            },
+          ],
+        },
         { path: 'field', component: CheckListFieldPage },
       ],
     },
@@ -100,7 +114,8 @@ const router = createRouter({
       ],
     },
     { path: '/setting', component: SettingPage },
-    { path: '/faq', component: FaqPage },
+    { path: '/usage', component: UsagePage },
+    { path: '/faq', redirect: '/usage' },
     { path: '/history', component: HistoryPage },
     { path: '/specification', component: SpecificationPage },
     { path: '/credit', component: CreditPage },

@@ -249,7 +249,10 @@ async function evaluate(withMint = false) {
       pokemon.name,
       tableProgress,
     );
-    evaluateConfig.selectEvaluate = evaluateConfig.tmpEvaluate;
+    evaluateConfig.selectEvaluate = {
+      ...evaluateConfig.tmpEvaluate,
+      specialPokemonFoodList: evaluateConfig.selectEvaluate.specialPokemonFoodList,
+    };
     evaluateConfig.sleepTime = evaluateConfig.tmpEvaluate.sleepTime;
     evaluateConfig.checkFreq = evaluateConfig.tmpEvaluate.checkFreq;
     evaluateConfig.workerNum = evaluateConfig.tmpEvaluate.workerNum;
@@ -443,6 +446,7 @@ const chartOptions = {
             v-for="(list, index) in foodSelectList"
             v-model="pokemon.foodList[index]"
             :food-list="list"
+            :food-num-list="list.map((food) => basePokemon.foodNumListMap[food][index])"
           />
         </FoodIconSelectList>
         <SettingSectionTitle type="field">サブスキル</SettingSectionTitle>

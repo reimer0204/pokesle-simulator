@@ -37,3 +37,5 @@ tools/adb-screenshot-clipboard/bin/
 tools/adb-screenshot-clipboard/obj/
 tests/adb-screenshot/bin/
 tests/adb-screenshot/obj/
+
+tmp

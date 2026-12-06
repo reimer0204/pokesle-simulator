@@ -22,6 +22,7 @@ import HelpRate from '../models/help-rate';
 import PokemonSimulator from '../models/simulation/pokemon-simulator';
 import NatureInfo from './status/nature-info.vue';
 import PopupBase from './util/popup-base.vue';
+import { getEvaluateFoodIndexList, getSpecialPokemonFoodList } from '@/models/simulation/special-pokemon-evaluate';
 
 ChartJS.register(
   CategoryScale,
@@ -45,7 +46,10 @@ const props = defineProps({
 const $emit = defineEmits(['close']);
 
 const foodIndexList = computed(() => {
-  return props.foodIndexList.slice(0, props.lv < 30 ? 1 : props.lv < 60 ? 2 : 3)
+  const base = Pokemon.map[props.name];
+  const specialFoodList = getSpecialPokemonFoodList(base, config.selectEvaluate);
+  const indices = specialFoodList ? getEvaluateFoodIndexList(base, specialFoodList) : props.foodIndexList;
+  return indices.slice(0, props.lv < 30 ? 1 : props.lv < 60 ? 2 : 3)
 })
 
 const evaluateTableLoaded = ref(false);
@@ -90,7 +94,7 @@ const evaluateResult = computed(() => {
   const simulatedPokemon = simulator.fromEvaluate(
     basePokemon.value,
     props.lv,
-    foodIndexList.value.map(f => basePokemon.value.foodList[f].name),
+    foodIndexList.value.map(f => f === 'x' ? null : basePokemon.value.foodList[f]?.name),
   )
   
   let result = simulator.selectEvaluate(
@@ -294,7 +298,8 @@ const specialtyEvaluateGraph = computed(() => {
 <template>
   <PopupBase @close="$emit('close')">
     <template #headerText>{{ props.name }}(<template v-for="foodIndex in foodIndexList">
-      <img class="food" :src="Food.map[basePokemon.foodNameList[foodIndex]]?.img" />
+      <span v-if="foodIndex === 'x'">－</span>
+      <img v-else class="food" :src="Food.map[basePokemon.foodNameList[foodIndex]]?.img" />
     </template>)の厳選詳細</template>
 
     <template v-if="evaluateResult">

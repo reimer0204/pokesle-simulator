@@ -2,6 +2,7 @@
 import { Cooking, Food } from '@/data/food_and_cooking';
 import SortableTable from '../components/sortable-table.vue';
 import AsyncWatcherArea from '../components/util/async-watcher-area.vue';
+import TabList from '../components/tab-list.vue';
 import { AsyncWatcher } from '../models/async-watcher.js';
 import config from '../models/config.ts';
 import MultiWorker from '../models/multi-worker.js';
@@ -209,13 +210,13 @@ const mintSkillCheckList = computed(() =>
 
 <template>
   <div class="page">
-    <div class="tab-list">
+    <TabList class="flex-00">
       <router-link to="/check-list/">厳選基準設定</router-link>
       <router-link to="/check-list/pokemon">ポケモン</router-link>
       <router-link to="/check-list/food">食材</router-link>
       <router-link to="/check-list/skill">スキル</router-link>
       <router-link to="/check-list/field">フィールド別</router-link>
-    </div>
+    </TabList>
 
     <AsyncWatcherArea :asyncWatcher="asyncWatcher" class="flex-110 flex-column mt-10px">
       <router-view
@@ -263,24 +264,5 @@ const mintSkillCheckList = computed(() =>
 
 .caution {
   color: yellow;
-}
-
-.tab-list {
-  display: flex;
-  flex: 0 0 auto;
-  border-bottom: 3px #ccc solid;
-
-  & > a {
-    padding: 5px 15px;
-    text-decoration: none;
-    color: inherit;
-
-    &.router-link-exact-active {
-      font-weight: bold;
-      border-bottom: 3px #08c solid;
-      margin-bottom: -3px;
-      color: #08c;
-    }
-  }
 }
 </style>

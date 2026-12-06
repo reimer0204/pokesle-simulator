@@ -2,9 +2,10 @@
 import { Food } from '@/data/food_and_cooking';
 
 const props = defineProps<{
-  modelValue: string | null,
-  foodList: string[],
-  allowUnselect?: boolean,
+  modelValue: string | null;
+  foodList: string[];
+  foodNumList?: (number | null)[];
+  allowUnselect?: boolean;
 }>();
 const emits = defineEmits(['update:modelValue']);
 
@@ -16,7 +17,7 @@ function selectFood(food: string) {
 <template>
   <div class="food-icon-select" role="radiogroup" aria-label="食材を選択">
     <div
-      v-for="food in props.foodList"
+      v-for="(food, index) in props.foodList"
       :key="food"
       class="food-icon"
       :class="{ selected: props.modelValue === food }"
@@ -25,13 +26,12 @@ function selectFood(food: string) {
       :title="food"
       @click="selectFood(food)"
     >
-      <img :src="Food.map[food].img" :alt="food">
+      <img :src="Food.map[food].img" :alt="food" />
+      <span v-if="props.foodNumList?.[index] != null" class="food-num">
+        {{ props.foodNumList[index] }}
+      </span>
     </div>
-    <div
-      v-if="props.foodList.length == 0"
-      class="food-icon"
-    >
-    </div>
+    <div v-if="props.foodList.length == 0" class="food-icon"></div>
   </div>
 </template>
 
@@ -43,6 +43,7 @@ function selectFood(food: string) {
 }
 
 .food-icon {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -54,12 +55,34 @@ function selectFood(food: string) {
   background: #fff;
   cursor: pointer;
 
-  &:hover { background: var(--color-mint-soft); }
+  &:hover {
+    background: var(--color-mint-soft);
+  }
   &.selected {
     border: 2px solid var(--color-mint);
     background: var(--color-mint-soft);
   }
 
-  img { width: 29px; height: 29px; object-fit: contain; }
+  img {
+    width: 29px;
+    height: 29px;
+    object-fit: contain;
+  }
+}
+
+.food-num {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  color: var(--color-ink);
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 1;
+  text-shadow:
+    1px 1px #fff,
+    -1px -1px #fff,
+    1px -1px #fff,
+    -1px 1px #fff;
+  pointer-events: none;
 }
 </style>

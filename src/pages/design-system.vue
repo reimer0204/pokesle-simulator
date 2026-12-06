@@ -129,7 +129,12 @@ const componentCatalog = [
   ['状態表示', 'status/food-list.vue', 'FoodList', '食材アイコンと個数表示'],
   ['アイコン', 'icon/star-icon.vue', 'StarIcon', '星アイコン'],
   ['アイコン', 'icon/candy-icon.vue', 'CandyIcon', 'アメアイコン'],
-  ['補助UI', 'util/async-watcher-area.vue', 'AsyncWatcherArea', '進捗オーバーレイ'],
+  [
+    '補助UI',
+    'util/async-watcher-area.vue',
+    'AsyncWatcherArea',
+    'ランダムなドット絵アニメ付き進捗オーバーレイ',
+  ],
   ['補助UI', 'filter/pokemon-filter-editor.vue', 'PokemonFilterEditor', '除外フィルタ編集'],
   ['補助UI', 'simulation-select-type.vue', 'SimulationSelectType', '厳選条件の選択'],
   ['補助UI', 'common-setting.vue', 'CommonSetting', '共通シミュレーション設定'],
@@ -149,7 +154,13 @@ const tableColumns = [
     type: String,
     filter: { type: 'select', options: tableRows.map((row) => ({ value: row.name })) },
   },
-  { key: 'value', name: '数値', type: Number, filter: { type: 'range', min: 0, max: 3000 } },
+  {
+    key: 'value',
+    name: '数値',
+    type: Number,
+    sortDescendingFirst: true,
+    filter: { type: 'range', min: 0, max: 3000 },
+  },
   { key: 'rate', name: '割合', percent: true },
 ];
 </script>
@@ -786,7 +797,7 @@ code {
 }
 .progress-sample {
   width: 320px;
-  height: 110px;
+  height: 160px;
   border: 1px #ddd solid;
   padding: 12px;
 }

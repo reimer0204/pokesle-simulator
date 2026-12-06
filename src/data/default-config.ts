@@ -6,6 +6,7 @@ import Skill from './skill.ts';
 import SubSkill from './sub-skill.ts';
 import { createPokemonTarget } from '@/models/pokemon-target.ts';
 import { createFieldSettings } from '@/models/field-setting';
+import { getSpecialPokemonSettingName } from '@/models/simulation/special-pokemon-evaluate';
 
 export interface EventBonusConfig {
   target: {
@@ -102,6 +103,7 @@ const defaultConfig = {
     gs: {
       url: null,
       autoExport: true,
+      syncConfig: true,
       sheet: 'シート1',
     },
   },
@@ -229,6 +231,12 @@ const defaultConfig = {
 
   // 厳選関連
   selectEvaluate: {
+    specialPokemonFoodList: Object.fromEntries(
+      Pokemon.list.filter((pokemon) => pokemon.kaihou).map((pokemon) => [
+        getSpecialPokemonSettingName(pokemon),
+        [0, 1, 2].map((index) => pokemon.foodList.find((food) => food.numList[index] != null)!.name),
+      ]),
+    ) as Record<string, (string | null)[]>,
     shardEnergyRate: 50, // エナジー/ゆめのかけら
     shardEnergy: 10, // ゆめのかけらをエナジーに換算する
     shardBonus: 50, // ゆめのかけらボーナスをエナジー換算する際の価値(%)

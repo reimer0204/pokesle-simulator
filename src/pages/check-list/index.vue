@@ -458,8 +458,9 @@ const activeTab = ref('pokemon');
   margin: 0 0 5px;
 }
 .skill-selection-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   gap: 5px 10px;
 }
 .food-setting-item {

@@ -1,9 +1,11 @@
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import { Food, Cooking } from '../../data/food_and_cooking';
 import Nature from '../../data/nature';
 import Pokemon from '../../data/pokemon';
 import SubSkill from '../../data/sub-skill';
-import config from '../config.ts';
+import config, { prepareSyncedConfig } from '../config.ts';
+import { createConfigRows, getSyncConfig, isConfigRow, readConfigRows } from '../config-sync';
+import { callWithEvaluateCache } from './evaluate-result-cache';
 import { PromiseLocker } from '../promise-locker'
 
 class PokemonBox {
@@ -11,6 +13,8 @@ class PokemonBox {
   static _list = [];  // ポケモン一覧
   static watch = ref(0);
   static gsExportPromiseLocker = reactive(new PromiseLocker())
+  static importingSpreadsheet = false;
+  static configExportTimer = null;
 
   static get list() {
     return [...this._list.map((x,i ) => ({ ...x, index: i, original: x }))];
@@ -96,13 +100,13 @@ class PokemonBox {
     }
   }
 
-  static save(time = null) {
+  static save(time = null, autoExport = true) {
     this._time = time ? new Date(time) : new Date();
     localStorage.setItem('pokemonBox', JSON.stringify({
       time: this._time.toISOString(),
       list: this._list.map(x => ({ ...x, index: undefined })),
     }))
-    if (config.pokemonBox.gs.autoExport) {
+    if (autoExport && config.pokemonBox.gs.autoExport) {
       PokemonBox.exportGoogleSpreadsheet();
     }
     this.watch.value = +new Date();
@@ -167,111 +171,142 @@ class PokemonBox {
   
   static async exportGoogleSpreadsheet() {
     if (config.pokemonBox.gs.url) {
-      this.gsExportPromiseLocker.wait(async () => {
-        const form = new FormData();
-        form.append('json', JSON.stringify({
-          sheet: config.pokemonBox.gs.sheet,
-          pokemonList: [
-            // 連携カラムが増えた場合はこのnew Arrayの件数も増やす
-            [this._time.toISOString(), ...new Array(19).fill('')],
-            ...this.list.map(pokemon => [
-              pokemon.name,
-              pokemon.lv,
-              null, // 所持数を出力していたが削除したため欠番
-              pokemon.skillLv,
-              ...[...pokemon.foodList, '', '', ''].slice(0, 3),
-              ...[...pokemon.subSkillList, '', '', '', '', ''].slice(0, 5),
-              pokemon.nature,
-              pokemon.shiny ? 1 : null,
-              pokemon.fix,
-              pokemon.sleepTime,
-              pokemon.training ?? null,
-              pokemon.nextExp ?? null,
-              pokemon.memo ?? null,
-              pokemon.favorite ?? null,
-            ])
-          ],
-        }))
-    
+      clearTimeout(this.configExportTimer);
+      return this.gsExportPromiseLocker.wait(async () => {
         try {
-          await fetch(config.pokemonBox.gs.url, { method: "post", body: form });
-        } catch(e) {
+          const url = config.pokemonBox.gs.url;
+          const sheet = config.pokemonBox.gs.sheet;
+          const time = new Date();
+          let configRows;
+          if (config.pokemonBox.gs.syncConfig) {
+            configRows = createConfigRows(config);
+          } else {
+            // シート全体を書き換える既存GASでも、同期を無効にした端末が設定を消さない。
+            const response = await fetch(`${url}?sheet=${encodeURIComponent(sheet)}`);
+            if (!response.ok) throw new Error('設定行の保持に失敗しました');
+            const rows = await response.json();
+            if (!Array.isArray(rows) || !rows.every(Array.isArray))
+              throw new Error('不正なシート形式です');
+            configRows = rows
+              .filter(isConfigRow)
+              .map((row) => [...row.slice(0, 20), ...Array(Math.max(0, 20 - row.length)).fill('')]);
+          }
+          const form = new FormData();
+          form.append(
+            'json',
+            JSON.stringify({
+              sheet,
+              pokemonList: [
+                // 連携カラムが増えた場合はこのnew Arrayの件数も増やす
+                [time.toISOString(), ...new Array(19).fill('')],
+                ...this.list.map((pokemon) => [
+                  pokemon.name,
+                  pokemon.lv,
+                  null, // 所持数を出力していたが削除したため欠番
+                  pokemon.skillLv,
+                  ...[...pokemon.foodList, '', '', ''].slice(0, 3),
+                  ...[...pokemon.subSkillList, '', '', '', '', ''].slice(0, 5),
+                  pokemon.nature,
+                  pokemon.shiny ? 1 : null,
+                  pokemon.fix,
+                  pokemon.sleepTime,
+                  pokemon.training ?? null,
+                  pokemon.nextExp ?? null,
+                  pokemon.memo ?? null,
+                  pokemon.favorite ?? null,
+                ]),
+                ...configRows,
+              ],
+            }),
+          );
+
+          const response = await fetch(url, { method: 'post', body: form });
+          if (!response.ok || (await response.json()) !== true)
+            throw new Error('書き込みに失敗しました');
+          // 送信中に編集されたローカルデータの更新日時は巻き戻さない。
+          if (!this._time || time >= this._time) this.save(time, false);
+        } catch (e) {
           console.error(e);
           alert('エクスポートに失敗しました');
         }
-      })
+      });
     }
   }
 
   static async importGoogleSpreadsheet(auto = false) {
     if (!config.pokemonBox.gs.url) return;
 
-    const response = await fetch(`${config.pokemonBox.gs.url}?sheet=${encodeURIComponent(config.pokemonBox.gs.sheet)}`);
-    let rowList = await response.json();
+    try {
+      const response = await fetch(
+        `${config.pokemonBox.gs.url}?sheet=${encodeURIComponent(config.pokemonBox.gs.sheet)}`,
+      );
+      if (!response.ok) throw new Error('スプレッドシートの取得に失敗しました');
+      let rowList = await response.json();
+      if (!Array.isArray(rowList) || !rowList.length || !rowList.every(Array.isArray))
+        throw new Error('不正なシート形式です');
 
-    let [time] = rowList.shift();
+      let [time] = rowList.shift();
+      if (!Number.isFinite(new Date(time).getTime())) throw new Error('更新日時が不正です');
+      if (auto && !(new Date(time) > this._time)) return;
+      const savedConfig = config.pokemonBox.gs.syncConfig ? readConfigRows(rowList) : null;
+      const nextConfig = savedConfig ? prepareSyncedConfig(savedConfig) : null;
 
-    let newList = rowList.map(row => {
-      let boxPokemon = {
-        name: row[0],
-        lv: Number(row[1]),
-        // bag: Number(row[2]) || null, // 所持数を出力していたが削除したため欠番
-        skillLv: Number(row[3]) || null,
-        foodList:  [
-          row[4],
-          row[5],
-          row[6],
-        ],
-        subSkillList: [
-          row[7],
-          row[8],
-          row[9],
-          row[10],
-          row[11],
-        ],
-        nature: row[12],
-        shiny: !!row[13],
-        fix: row[14] || null,
-        sleepTime: Number(row[15]) || null,
-        training: Number(row[16]) || null,
-        nextExp: Number(row[17]) || null,
-        memo: row[18] || null,
-        favorite: !!row[19],
-      }
+      let newList = rowList
+        .map((row) => {
+          let boxPokemon = {
+            name: row[0],
+            lv: Number(row[1]),
+            // bag: Number(row[2]) || null, // 所持数を出力していたが削除したため欠番
+            skillLv: Number(row[3]) || null,
+            foodList: [row[4], row[5], row[6]],
+            subSkillList: [row[7], row[8], row[9], row[10], row[11]],
+            nature: row[12],
+            shiny: !!row[13],
+            fix: row[14] || null,
+            sleepTime: Number(row[15]) || null,
+            training: Number(row[16]) || null,
+            nextExp: Number(row[17]) || null,
+            memo: row[18] || null,
+            favorite: !!row[19],
+          };
 
-      let pokemon = Pokemon.map[boxPokemon.name];
-      if (!pokemon) return null;
+          let pokemon = Pokemon.map[boxPokemon.name];
+          if (!pokemon) return null;
 
-      if (!boxPokemon.lv) return null;
-      if (!pokemon.kaihou) {
-        if (!boxPokemon.foodList.every(x => Food.map[x])) return null;
-        if (!boxPokemon.subSkillList.every(x => SubSkill.map[x])) return null;
-      }
-      if (!boxPokemon.nature) return null;
+          if (!boxPokemon.lv) return null;
+          if (!pokemon.kaihou) {
+            if (!boxPokemon.foodList.every((x) => Food.map[x])) return null;
+            if (!boxPokemon.subSkillList.every((x) => SubSkill.map[x])) return null;
+          }
+          if (!boxPokemon.nature) return null;
 
-      return boxPokemon;
-    }).filter(x => x != null)
+          return boxPokemon;
+        })
+        .filter((x) => x != null);
 
-    if (auto) {
-      if(new Date(time) > this._time) {
-        if (confirm(`スプレッドシートに新しいデータがあります。${newList.length}件のポケモンをインポートします。よろしいですか？`)) {
+      const settingMessage = nextConfig ? '同期対象の設定も上書きします。' : '';
+      const message = auto
+        ? `スプレッドシートに新しいデータがあります。${newList.length}件のポケモンをインポートします。${settingMessage}よろしいですか？`
+        : `今のボックス情報をクリアし、新しく${newList.length}件のポケモンをインポートします。${settingMessage}よろしいですか？`;
+      if (confirm(message)) {
+        clearTimeout(this.configExportTimer);
+        this.importingSpreadsheet = true;
+        try {
+          if (nextConfig) config.save(nextConfig);
           this._list = newList;
-          this.save(time);
-  
+          this.save(time, false);
           return true;
+        } finally {
+          this.importingSpreadsheet = false;
         }
       }
-    } else {
-      if (confirm(`今のボックス情報をクリアし、新しく${newList.length}件のポケモンをインポートします。よろしいですか？`)) {
-        this._list = newList;
-        this.save(time);
-
-        return true;
-      }
+    } catch (e) {
+      console.error(e);
+      alert(`インポートに失敗しました。${e instanceof Error ? e.message : ''}`);
     }
   }
 
-  static async simulation(boxPokemonList, multiWorker, evaluateTable, config, progressCounter, setConfig = true, withAssist = true) {
+  static async simulation(boxPokemonList, multiWorker, evaluateTable, config, progressCounter, setConfig = true, withAssist = true, { useEvaluateCache = false } = {}) {
     let clonedConfig = JSON.parse(JSON.stringify(config))
 
     let [setConfigProgress, stepA, stepB] = progressCounter.split(
@@ -288,18 +323,28 @@ class PokemonBox {
       )
     }
 
-    let pokemonList = (await multiWorker.call(
-      stepA,
-      (i) => {
-        let startIndex = Math.floor(boxPokemonList.length * i / config.workerNum);
-        let endIndex = Math.floor(boxPokemonList.length * (i + 1) / config.workerNum);
-        return {
-          i,
-          type: 'basic',
-          pokemonList: boxPokemonList.slice(startIndex, endIndex),
-          evaluateTable,
-        }
+    const basicParameters = (i, length) => {
+      let startIndex = Math.floor(boxPokemonList.length * i / length);
+      let endIndex = Math.floor(boxPokemonList.length * (i + 1) / length);
+      return {
+        i,
+        type: 'basic',
+        pokemonList: boxPokemonList.slice(startIndex, endIndex),
+        evaluateTable,
       }
+    };
+    // キャッシュの読み書きは、ボックス画面が明示的に有効にした場合だけ行う。
+    let pokemonList = (await (useEvaluateCache
+      ? callWithEvaluateCache(
+          multiWorker,
+          stepA,
+          basicParameters,
+          clonedConfig,
+          evaluateTable,
+          boxPokemonList,
+          this.list,
+        )
+      : multiWorker.call(stepA, basicParameters)
     )).flat(1);
 
     if (!withAssist) return pokemonList;
@@ -321,5 +366,29 @@ class PokemonBox {
 }
 
 PokemonBox.load();
+
+watch(
+  () => JSON.stringify(getSyncConfig(config)),
+  () => {
+    clearTimeout(PokemonBox.configExportTimer);
+    if (
+      PokemonBox.importingSpreadsheet ||
+      !config.pokemonBox.gs.syncConfig ||
+      !config.pokemonBox.gs.autoExport ||
+      !config.pokemonBox.gs.url
+    )
+      return;
+    PokemonBox.configExportTimer = setTimeout(() => {
+      if (
+        config.pokemonBox.gs.syncConfig &&
+        config.pokemonBox.gs.autoExport &&
+        config.pokemonBox.gs.url
+      ) {
+        PokemonBox.save();
+      }
+    }, 1000);
+  },
+  { flush: 'sync' },
+);
 
 export default PokemonBox;

@@ -13,6 +13,7 @@ function setup() {
     hitCheckList: hit ? ['hit'] : [],
   });
   const dependencies = {
+    '../pokemon-box/evaluate-result-cache': { callWithEvaluateCache: (worker, progress, parameters) => worker.call(progress, parameters) },
     '@/data/nature': { default: { map: { いじっぱり: { good: 'speed' }, がんばりや: {} } } },
     '../config': { default: { clone: () => ({ simulation: {} }) } },
     '../pokemon-box/pokemon-box': {

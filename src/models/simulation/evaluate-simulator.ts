@@ -4,6 +4,7 @@ import SubSkillCombination from '../../data/sub-skill-combination';
 import PokemonSimulator from '../simulation/pokemon-simulator';
 import TimeCounter from '../time-counter';
 import type { NatureType, PokemonType } from '../../type';
+import { getEvaluateFoodIndexList, getSpecialPokemonFoodList } from './special-pokemon-evaluate';
 
 declare const self: ServiceWorkerGlobalScope;
 self.addEventListener(
@@ -66,8 +67,10 @@ self.addEventListener(
     const result = {};
     let count = 0;
     const countMax =
-      pokemonList.length *
-      foodCombinationList.length *
+      pokemonList.reduce(
+        (sum, pokemon) => sum + (pokemon.kaihou ? 1 : foodCombinationList.length),
+        0,
+      ) *
       subSkillCombinationList.length *
       natureList.length;
 
@@ -90,10 +93,19 @@ self.addEventListener(
     for (let pokemon of pokemonList) {
       result[pokemon.name] = {};
 
-      for (let foodIndexList of foodIndexListList) {
+      const specialFoodList = getSpecialPokemonFoodList(pokemon, config.selectEvaluate);
+      const pokemonFoodIndexListList = specialFoodList
+        ? [
+            getEvaluateFoodIndexList(pokemon, specialFoodList).slice(
+              0,
+              lv < 30 ? 1 : lv < 60 ? 2 : 3,
+            ),
+          ]
+        : foodIndexListList;
+      for (let foodIndexList of pokemonFoodIndexListList) {
         // 食材を設定しておく
-        const foodNameList = foodIndexList.map((f) => pokemon.foodNameList[f]);
-        if (foodNameList.includes(undefined)) continue;
+        const foodNameList = foodIndexList.map((f) => (f === 'x' ? null : pokemon.foodNameList[f]));
+        if (foodNameList.some((food) => food === undefined)) continue;
 
         // ゆめのかけら／リサーチEXPボーナスの有無で変わるのはエナジースコアだけ。
         // そのため、エナジーはボーナス別、その他6項目はシミュレーション結果別に保持する。

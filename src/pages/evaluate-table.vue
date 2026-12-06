@@ -47,7 +47,7 @@ let evaluateTablePokemonList = computed(() => {
       result.push({
         name: pokemonName,
         foodIndexList: food,
-        foodList: food.split('').map((c) => pokemon.foodList[Number(c)].name),
+        foodList: food.split('').map((c) => c === 'x' ? null : pokemon.foodList[Number(c)].name),
         ...percentile,
       });
     }
@@ -388,10 +388,7 @@ async function showDetail(pokemon, p) {
     Popup.show(SelectTableDetailPopup, {
       name: pokemon.name,
       lv: lv.value,
-      foodIndexList: pokemon.foodList.map(
-        (f) => Math.max(Pokemon.map[pokemon.name].foodList.findIndex((f2) => f2.name == f)),
-        0,
-      ),
+      foodIndexList: pokemon.foodIndexList.split('').map((index) => index === 'x' ? 'x' : Number(index)),
       subSkillList: result.subSkillList,
       nature: Nature.map[result.nature],
       percentile: false,
@@ -465,8 +462,11 @@ async function showDetail(pokemon, p) {
         <template #foodList="{ data }">
           <div class="flex-row-center-center gap-2px">
             <div v-for="(food, i) of data.foodList" class="food">
-              <img :src="Food.map[food].img" />
-              <div class="num">{{ Pokemon.map[data.name].foodNumListMap[food]?.[i] }}</div>
+              <template v-if="food">
+                <img :src="Food.map[food].img" />
+                <div class="num">{{ Pokemon.map[data.name].foodNumListMap[food]?.[i] }}</div>
+              </template>
+              <span v-else>－</span>
             </div>
           </div>
         </template>

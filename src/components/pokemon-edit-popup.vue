@@ -70,7 +70,7 @@ watch(hideInputUi, (value) => {
 
 let pokemon = reactive({
   name: null,
-  lv: null,
+  lv: 1,
   skillLv: null,
   foodList: [null, null, null],
   subSkillList: [null, null, null, null, null],
@@ -241,7 +241,7 @@ function convertFoodABC(foodABC) {
       else if (49 <= charCode && charCode <= 64) charCode -= 49;
       else charCode = 99;
       let foodIndex = Math.max(charCode, 0);
-      pokemon.foodList[i] = basePokemon.value.foodList[foodIndex]?.name;
+      pokemon.foodList[i] = basePokemon.value.foodList[foodIndex]?.name ?? null;
     });
 }
 
@@ -313,10 +313,14 @@ function inferAssist() {
   const nonLvLineList = statusLineList.filter(
     (line) => !/^\d+$/.test(line) && !skillLvLineRegExp.test(line),
   );
-  const foodLineRegExp = /^(?:[a-h]{3}|[1-9]{3})$/i;
-  const foodLineList = statusLineList.filter((line) => {
+  const foodLineRegExp = kaihouPokemon.value
+    ? /^(?:[a-h]{1,3}|[1-9]{1,3})$/i
+    : /^(?:[a-h]{3}|[1-9]{3})$/i;
+  const foodLineList = statusLineList.filter((line, index) => {
+    // 短い数字の食材指定と重なるため、レベルに採用した行は食材として使わない。
+    if (kaihouPokemon.value && index === statusLineList.indexOf(lvLineList[0])) return false;
     if (!foodLineRegExp.test(line)) return false;
-    if (!/^\d{3}$/.test(line)) return true;
+    if (!/^\d+$/.test(line)) return true;
     return line.split('').every((digit, index) => {
       const food = basePokemon.value?.foodList[Number(digit) - 1];
       return food?.name && food.numList[index];
@@ -395,19 +399,22 @@ async function calcSelectScore() {
       }));
 
       const [result, mintResult] = (
-        await singleMultiWorker.call(progressCounter, () => {
-          return {
-            type: 'basic',
-            // チェックリストは食材量・スキル回数も参照するため、ミント後の個体で判定する。
-            pokemonList: [
-              JSON.parse(JSON.stringify(pokemon)),
-              ...(selectConfig.pureMint
-                ? [{ ...JSON.parse(JSON.stringify(pokemon)), nature: selectConfig.pureMintNature }]
-                : []),
-            ],
-            evaluateTable,
-          };
-        })
+        await singleMultiWorker.call(
+          progressCounter,
+          () => {
+            return {
+              type: 'basic',
+              // チェックリストは食材量・スキル回数も参照するため、ミント後の個体で判定する。
+              pokemonList: [
+                JSON.parse(JSON.stringify(pokemon)),
+                ...(selectConfig.pureMint
+                  ? [{ ...JSON.parse(JSON.stringify(pokemon)), nature: selectConfig.pureMintNature }]
+                  : []),
+              ],
+              evaluateTable,
+            };
+          },
+        )
       ).flat(1);
 
       if (result) result.mintHitCheckList = mintResult?.hitCheckList ?? [];
@@ -464,7 +471,13 @@ refreshSelectInfo();
 // 厳選計算に影響する値そのものが変わった時だけ再計算する。
 watch(
   () =>
-    JSON.stringify([pokemon.name, ...pokemon.foodList, ...pokemon.subSkillList, pokemon.nature]),
+    JSON.stringify([
+      pokemon.name,
+      pokemon.lv,
+      ...pokemon.foodList,
+      ...pokemon.subSkillList,
+      pokemon.nature,
+    ]),
   refreshSelectInfo,
 );
 
@@ -690,7 +703,7 @@ onMounted(() => {
 
 function reset() {
   pokemon.name = null;
-  pokemon.lv = null;
+  pokemon.lv = 1;
   pokemon.skillLv = null;
   pokemon.foodList = ['', '', ''];
   pokemon.subSkillList = [null, null, null, null, null];
@@ -865,6 +878,7 @@ const candyInfo = computed(() => {
                     v-for="(foodList, index) in foodSelectList"
                     v-model="pokemon.foodList[index]"
                     :food-list="foodList"
+                    :food-num-list="foodList.map((food) => basePokemon.foodNumListMap[food][index])"
                     :allow-unselect="kaihouPokemon"
                   />
                 </FoodIconSelectList>
@@ -933,11 +947,11 @@ const candyInfo = computed(() => {
     <ToggleArea
       class="mt-10px"
       open
-      v-if="simulatedPokemonList && !requireRefresh.setting && !kaihouPokemon"
+      v-if="simulatedPokemonList && !requireRefresh.setting"
     >
       <template #headerText>厳選情報（ボックス内比較）</template>
 
-      <AsyncWatcherArea :asyncWatcher="selectAsyncWatcher" class="select-area">
+      <AsyncWatcherArea :asyncWatcher="selectAsyncWatcher" class="select-area minh-100px">
         <div v-if="selectResult">
           <div class="select-check-list-area flex-row gap-10px">
             <div
@@ -1116,7 +1130,7 @@ const candyInfo = computed(() => {
             </table>
           </div>
         </div>
-        <div v-else>せいかくまで入力すると表示されます</div>
+        <BaseAlert v-else>せいかくまで入力すると表示されます</BaseAlert>
       </AsyncWatcherArea>
     </ToggleArea>
 

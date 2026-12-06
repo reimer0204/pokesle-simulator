@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Food } from '@/data/food_and_cooking.js';
+import TabList from '@/components/tab-list.vue';
 import SortableTable from '../../components/sortable-table.vue';
 import AsyncWatcherArea from '../../components/util/async-watcher-area.vue';
 import config from '../../models/config.ts';
@@ -16,43 +17,45 @@ const props = defineProps({
     type: Object as () => Record<string, any>,
     required: true,
   },
-})
+});
 
-let lvList = Object.entries(config.selectEvaluate.levelList).filter(([lv, enable]) => enable).map(([lv]) => Number(lv))
+let lvList = Object.entries(config.selectEvaluate.levelList)
+  .filter(([lv, enable]) => enable)
+  .map(([lv]) => Number(lv));
 
-if (config.summary.checklist.food.borderLv == null || !lvList.includes(config.summary.checklist.food.borderLv)) {
-  config.summary.checklist.food.borderLv = lvList.filter(x => x >= 60)[0] ?? lvList.at(-1);
+if (
+  config.summary.checklist.food.borderLv == null ||
+  !lvList.includes(config.summary.checklist.food.borderLv)
+) {
+  config.summary.checklist.food.borderLv = lvList.filter((x) => x >= 60)[0] ?? lvList.at(-1);
 }
 
 function openBoxList(data: any) {
   Popup.show(TablePopup, data.table);
 }
-
 </script>
 
 <template>
   <div class="page">
-    <div class="tab-list">
+    <TabList class="flex-00">
       <router-link to="/check-list/food">チェックリスト</router-link>
       <template v-for="food in Food.list" :key="food.name">
         <router-link :to="`/check-list/food/${food.name}`" class="flex-row-start-center">
           <img :src="food.img" class="w-20px" />
-          {{ food.name }}
+          <!-- {{ food.name }} -->
         </router-link>
       </template>
-    </div>
+    </TabList>
 
     <router-view
       :foodCheckList="foodCheckList"
       :promisedEvaluateTable="promisedEvaluateTable"
       class="mt-10px flex-110"
     />
-
   </div>
 </template>
 
 <style lang="scss" scoped>
-
 .page {
   display: flex;
   flex-direction: column;
@@ -71,26 +74,4 @@ function openBoxList(data: any) {
 .caution {
   color: yellow;
 }
-
-.tab-list {
-  display: flex;
-  flex-wrap: wrap;
-  border-bottom: 3px #CCC solid;
-  gap: 5px 0;
-
-  & > a {
-    padding: 5px 15px;
-    text-decoration: none;
-    color: inherit;
-    border-bottom: 3px #CCC solid;
-    margin-bottom: -3px;
-
-    &.router-link-exact-active {
-      font-weight: bold;
-      border-bottom: 3px #08C solid;
-      color: #08C;
-    }
-  }
-}
-
 </style>

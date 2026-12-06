@@ -39,7 +39,7 @@ async function loadImage(source: Blob | string) {
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
       image.onerror = () => reject(new Error('画像を読み込めませんでした。'));
-      image.src = objectUrl ?? source;
+      image.src = typeof source === 'string' ? source : objectUrl!;
     });
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -288,6 +288,24 @@ export default class FoodBagImageReader {
     });
     await this.#worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT });
     return this.#worker;
+  }
+
+  async readScreenLabels(
+    canvas: HTMLCanvasElement,
+    region?: { left: number; top: number; width: number; height: number },
+  ) {
+    const worker = await this.#getWorker();
+    // 左下ボタンは、画面全体の認識では輪郭と文字が一緒に検出されることがある。
+    await worker.setParameters({
+      tessedit_pageseg_mode: region ? Tesseract.PSM.SINGLE_LINE : Tesseract.PSM.SPARSE_TEXT,
+    });
+    const result = await worker.recognize(canvas, region ? { rectangle: region } : {}, { blocks: true });
+    const blocks = result.data.blocks ?? [];
+    const words = blocks.flatMap(block => block.paragraphs)
+      .flatMap(paragraph => paragraph.lines)
+      .flatMap(line => line.words)
+      .map(word => ({ text: word.text, ...word.bbox }));
+    return [...words, ...flattenLines(blocks)];
   }
 
   async read(source: Blob | string, onProgress?: (status: string, progress: number) => void): Promise<FoodBagImageResult> {

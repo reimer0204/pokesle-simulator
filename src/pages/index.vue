@@ -26,10 +26,11 @@ import SubSkill from '@/data/sub-skill.ts';
 import InputCheckbox from '@/components/form/input-checkbox.vue';
 import StarIcon from '@/components/icon/star-icon.vue';
 
-const { config: displayConfig, begin: beginDisplayEditing, commit: finishDisplayEditing } =
-  useConfigDraft(config);
-
-let evaluateTable = EvaluateTable.load(config);
+const {
+  config: displayConfig,
+  begin: beginDisplayEditing,
+  commit: finishDisplayEditing,
+} = useConfigDraft(config);
 
 const simulatedPokemonList = ref<SimulatedPokemon[]>([]);
 const keyword = ref('');
@@ -55,6 +56,7 @@ async function createPokemonList(setConfig = false) {
 
   try {
     simulatingPromise = asyncWatcher.run(async (progressCounter) => {
+      const startedAt = performance.now();
       const cleaning = mode.value == 'cleaning_detail';
       const pokemonList = PokemonBox.list.flatMap((box) => [
         box,
@@ -67,7 +69,7 @@ async function createPokemonList(setConfig = false) {
       simulatedPokemonList.value = await PokemonBox.simulation(
         pokemonList,
         multiWorker,
-        await evaluateTable,
+        EvaluateTable.source(config),
         {
           ...config,
           cleaning,
@@ -75,8 +77,14 @@ async function createPokemonList(setConfig = false) {
         },
         progressCounter,
         setConfig,
+        true,
+        { useEvaluateCache: true },
       );
       processSimulatedPokemonList();
+      await nextTick();
+      console.info(
+        `ボックス一覧の取得開始から計算結果の反映まで: ${(performance.now() - startedAt).toFixed(1)} ms`,
+      );
     });
   } finally {
     simulatingCount--;
@@ -219,7 +227,12 @@ const filteredPokemonList = computed(() => {
   // ORで分けた各グループ内をANDで評価し、ANDを優先する。
   const keywordGroups = keyword.value
     .split(/\|| OR /g)
-    .map((keyword) => keyword.trim().split(/\s+AND\s+|\s+/g).filter(Boolean))
+    .map((keyword) =>
+      keyword
+        .trim()
+        .split(/\s+AND\s+|\s+/g)
+        .filter(Boolean),
+    )
     .filter((keywords) => keywords.length > 0);
   if (!keywordGroups.length) return filterMintPokemonList(pokemonList);
   return filterMintPokemonList(
@@ -272,10 +285,11 @@ const isPokemonListFiltered = computed(() => {
 
 // 必要アメ数の計算
 function processSimulatedPokemonList() {
+  const boxPokemonList = PokemonBox.list;
   for (const pokemon of simulatedPokemonList.value) {
     Object.assign(
       pokemon,
-      Exp.calcRequireInfo(PokemonBox.list[pokemon.box.index], pokemon.nature, config),
+      Exp.calcRequireInfo(boxPokemonList[pokemon.box.index], pokemon.nature, config),
     );
   }
 }
@@ -288,11 +302,11 @@ watch(
     config.simulation,
     config.teamSimulation.nightCapPikachu,
     config.candy,
+    config.version.evaluateTable,
+    config.selectEvaluate,
+    config.summary.checklist,
   ],
-  (values, previousValues) => {
-    if (!previousValues || values[0] !== previousValues[0] || values[1] !== previousValues[1]) {
-      evaluateTable = EvaluateTable.load(config);
-    }
+  () => {
     createPokemonList(true);
   },
   { deep: true, immediate: true },
@@ -473,7 +487,13 @@ const columnList = computed(() => {
       { key: 'foodRate', name: '食材\n率', type: Number, percent: true },
       { key: 'foodNum', name: '食材\n個数', type: Number, fixed: 1 },
       { key: 'fEpH', name: '食材エナジー\n/手伝い', type: Number, fixed: 1 },
-      { key: 'foodHelpNumPerDay', name: '食材回数\n/日', type: Number, fixed: 2, convert: (x) => x.fEpD / x.fEpH },
+      {
+        key: 'foodHelpNumPerDay',
+        name: '食材回数\n/日',
+        type: Number,
+        fixed: 2,
+        convert: (x) => x.fEpD / x.fEpH,
+      },
       { key: 'fEpD', name: '食材\n/日', type: Number, fixed: 1 },
       { key: 'pickupEnergyPerHelp', name: 'きのみ+食材\n/手伝い', type: Number, fixed: 1 },
       { key: 'pickupEnergyPerDay', name: 'きのみ+食材\n/日', type: Number, fixed: 1 },
@@ -493,7 +513,26 @@ const columnList = computed(() => {
     );
   }
 
-  return result;
+  // 番号・Lv・固定操作以外の数値列は、大きい値から確認できるようにする。
+  const ascendingFirstKeys = new Set([
+    'edit',
+    'index',
+    'pokemonSeedNo',
+    'pokemonNo',
+    'no',
+    'lv',
+    'skillLv',
+    'training',
+    'fixedSkillLv',
+  ]);
+  return result.map((column) => ({
+    ...column,
+    sortDescendingFirst:
+      column.key == 'candy' ||
+      column.key == 'nextExp' ||
+      ((column.type == Number || ('percent' in column && column.percent === true)) &&
+        !ascendingFirstKeys.has(column.key)),
+  }));
 });
 
 async function showEditPopup(pokemon) {
@@ -617,7 +656,9 @@ function toggleFavorite(data: SimulatedPokemon) {
           <tr>
             <th>メモ</th>
             <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.memo">メモを列として表示</InputCheckbox>
+              <InputCheckbox v-model="displayConfig.pokemonList.memo"
+                >メモを列として表示</InputCheckbox
+              >
             </td>
           </tr>
           <tr>
@@ -694,16 +735,22 @@ function toggleFavorite(data: SimulatedPokemon) {
           </tr>
           <tr>
             <th>基礎情報</th>
-            <td><InputCheckbox v-model="displayConfig.pokemonList.baseInfo">基礎情報</InputCheckbox></td>
+            <td>
+              <InputCheckbox v-model="displayConfig.pokemonList.baseInfo">基礎情報</InputCheckbox>
+            </td>
           </tr>
           <tr>
             <th>食材数</th>
-            <td><InputCheckbox v-model="displayConfig.pokemonList.foodInfo">食材数</InputCheckbox></td>
+            <td>
+              <InputCheckbox v-model="displayConfig.pokemonList.foodInfo">食材数</InputCheckbox>
+            </td>
           </tr>
           <tr>
             <th>シミュ詳細</th>
             <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.simulatedInfo">シミュ詳細</InputCheckbox>
+              <InputCheckbox v-model="displayConfig.pokemonList.simulatedInfo"
+                >シミュ詳細</InputCheckbox
+              >
             </td>
           </tr>
           <tr>
@@ -1145,11 +1192,28 @@ function toggleFavorite(data: SimulatedPokemon) {
               { key: 'berryName', name: 'きのみ', convert: (x) => x.berry?.name },
               { key: 'typeName', name: 'タイプ', convert: (x) => x.berry?.type },
               { key: 'specialty', name: 'とくい' },
-              { key: 'num', name: 'ボックス内\n候補数', type: Number },
-              { key: 'checklistHitNum', name: 'チェックリスト\n該当数', type: Number },
-              { key: 'cleaningCandidateNum', name: '整理候補', type: Number },
+              { key: 'num', name: 'ボックス内\n候補数', type: Number, sortDescendingFirst: true },
+              {
+                key: 'checklistHitNum',
+                name: 'チェックリスト\n該当数',
+                type: Number,
+                sortDescendingFirst: true,
+              },
+              {
+                key: 'cleaningCandidateNum',
+                name: '整理候補',
+                type: Number,
+                sortDescendingFirst: true,
+              },
               ...(config.pokemonList.cleaning.mintCalculation > 0
-                ? [{ key: 'mintCandidateNum', name: 'ミント候補', type: Number }]
+                ? [
+                    {
+                      key: 'mintCandidateNum',
+                      name: 'ミント候補',
+                      type: Number,
+                      sortDescendingFirst: true,
+                    },
+                  ]
                 : []),
               { key: 'dummy', name: '', convert: () => 0 },
             ]"

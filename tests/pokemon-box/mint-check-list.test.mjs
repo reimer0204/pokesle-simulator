@@ -21,6 +21,26 @@ function loadModule(path, dependencies, globals = {}) {
   return exports;
 }
 
+function createCache(storage = new Map(), compressed = false) {
+  const api = loadModule(
+    '../../src/models/pokemon-box/evaluate-result-cache.ts',
+    {
+      '../version': { default: { HISTORY: 1, EVALUATE: 1 } },
+    },
+    {
+      Uint8Array,
+      ...(compressed ? { CompressionStream, DecompressionStream, Blob, Response, btoa, atob } : {}),
+      localStorage: {
+        getItem: (key) => storage.get(key) ?? null,
+        setItem: (key, value) => storage.set(key, value),
+        removeItem: (key) => storage.delete(key),
+      },
+    },
+  );
+  return { ...api, storage };
+}
+let evaluationCalls = 0;
+
 const food = { name: 'とくせんリンゴ' };
 const skill = { name: 'エナジーチャージS', effect: [1] };
 const base = {
@@ -36,7 +56,11 @@ const base = {
   fieldList: [1],
 };
 const Pokemon = { list: [base], map: { [base.name]: base } };
-const masters = { Food: { list: [food] }, Cooking: { list: [] } };
+const masters = { Food: { list: [food], map: { [food.name]: food } }, Cooking: { list: [] } };
+const specialPokemonEvaluate = loadModule(
+  '../../src/models/simulation/special-pokemon-evaluate.ts',
+  {},
+);
 const { CheckList, withMintChecked } = loadModule('../../src/models/check-list.ts', {
   '@/data/food_and_cooking': masters,
   '@/data/pokemon': { default: Pokemon },
@@ -49,6 +73,7 @@ class Simulator {
     return { base };
   }
   selectEvaluate(pokemon, subSkills, nature) {
+    evaluationCalls++;
     const value = nature.name === 'がんばりや' ? 60 : 40;
     Object.assign(pokemon, {
       [food.name]: value,
@@ -81,19 +106,26 @@ async function simulate(pureMint, nature = 'いじっぱり', withContext = fals
     {
       '../../data/food_and_cooking': masters,
       '../../data/pokemon': { default: Pokemon },
-      '../../data/skill': {},
+      '../../data/skill': { default: { map: { [skill.name]: skill } } },
       '../../data/sub-skill': { default: { useSilverSeed: () => [], map: {} } },
       '../../data/nature': {
         default: {
           map: { いじっぱり: { name: 'いじっぱり' }, がんばりや: { name: 'がんばりや' } },
         },
       },
+      '../field-setting': {
+        getFieldSetting: () => ({ bonus: 0 }),
+        getResearchShardRate: () => 1,
+        getResearchShardToEnergy: () => 1,
+      },
       '../help-rate': {},
       '../pokemon-filter': {},
       '../simulation/pokemon-simulator': { default: Simulator },
+      '../simulation/special-pokemon-evaluate': specialPokemonEvaluate,
       '../check-list': { CheckList },
     },
     {
+      structuredClone,
       addEventListener: (_, callback) => {
         listener = callback;
       },
@@ -107,7 +139,7 @@ async function simulate(pureMint, nature = 'いじっぱり', withContext = fals
     pureMint,
     pureMintNature: 'がんばりや',
     selectEvaluate: { levelList: { 30: true } },
-    simulation: { selectType: 0, selectBorder: 0, fieldBonus: 0, shardWeight: 0 },
+    simulation: { eventBonus: {}, selectType: 0, selectBorder: 0, fieldBonus: 0, shardWeight: 0 },
     summary: {
       checklist: {
         food: {
@@ -135,6 +167,7 @@ async function simulate(pureMint, nature = 'いじっぱり', withContext = fals
   };
   const percentile = [0, 50, 100];
   const evaluateTable = {
+    generatedAt: 1,
     [base.name]: {
       30: {
         '00': {
@@ -174,7 +207,43 @@ async function simulate(pureMint, nature = 'いじっぱり', withContext = fals
       ],
     },
   });
-  return withContext ? { result, config, evaluateTable } : result;
+  const cache = createCache();
+  const initialResult = result;
+  const parameters = () => ({
+    type: 'basic',
+    evaluateTable,
+    pokemonList: initialResult.map((p) => p.box),
+  });
+  const stats = { tableLoads: 0, requests: [] };
+  const tableSource = {
+    getGeneratedAt: async () => evaluateTable.generatedAt,
+    load: async () => {
+      stats.tableLoads++;
+      return evaluateTable;
+    },
+  };
+  const runCached = async () => {
+    await listener({ data: { type: 'config', config } });
+    const chunks = await cache.callWithEvaluateCache(
+      {
+        call: async (_progress, getParameters) => {
+          const request = getParameters(0, 1);
+          stats.requests.push(request);
+          await listener({ data: request });
+          return [result];
+        },
+      },
+      null,
+      parameters,
+      config,
+      tableSource,
+      parameters().pokemonList,
+    );
+    return JSON.parse(JSON.stringify(chunks.flat()));
+  };
+  return withContext
+    ? { result: initialResult, config, evaluateTable, runCached, cache, stats }
+    : result;
 }
 
 test('ミント後だけ基準を満たす食材・スキル・厳選度は通常のチェックリストに混ざらない', async () => {
@@ -348,5 +417,263 @@ test('ミント後もフィールド別から除外する設定は3種の候補�
       );
       assert.equal(displayed.targetPokemonList.length, 0);
     }
+  }
+});
+
+test('厳選度をlocalStorageから復元し、ステータス・評価設定・基準変更時だけ再計算する', async () => {
+  const fixture = await simulate(true, 'いじっぱり', true);
+  evaluationCalls = 0;
+  const first = await fixture.runCached();
+  assert.equal(evaluationCalls, 4);
+  const second = await fixture.runCached();
+  assert.deepEqual(second, first);
+  assert.equal(evaluationCalls, 4);
+  fixture.config.simulation.fieldBonus = 10;
+  await fixture.runCached();
+  assert.equal(evaluationCalls, 4);
+  for (const change of [
+    () => (fixture.config.simulation.selectType = 1),
+    () => (fixture.config.simulation.selectBorder = 1),
+    () => (fixture.config.sleepTime = 9),
+    () => (fixture.config.checkFreq = 10),
+    () => (fixture.config.selectEvaluate.silverSeed = true),
+    () => (fixture.evaluateTable.generatedAt = 2),
+  ]) {
+    change();
+    const before = evaluationCalls;
+    await fixture.runCached();
+    assert.equal(evaluationCalls, before + 4);
+  }
+  fixture.result[0].box.nature = 'がんばりや';
+  const before = evaluationCalls;
+  await fixture.runCached();
+  assert.equal(evaluationCalls, before + 4); // 1匹変わった場合もボックス全員を再計算する。
+  fixture.result[0].box.lv = 31;
+  await fixture.runCached();
+  assert.equal(evaluationCalls, before + 8);
+});
+
+test('破損・保存禁止のキャッシュは計算へフォールバックする', async () => {
+  const fixture = await simulate(false, 'いじっぱり', true);
+  fixture.cache.storage.set('pokemonEvaluateResultCache', '{broken');
+  evaluationCalls = 0;
+  await fixture.runCached();
+  assert.equal(evaluationCalls, 2);
+  const saved = JSON.parse(fixture.cache.storage.get('pokemonEvaluateResultCache'));
+  saved[2][1][0] = ['破損', {}];
+  fixture.cache.storage.set('pokemonEvaluateResultCache', JSON.stringify(saved));
+  await fixture.runCached();
+  assert.equal(evaluationCalls, 4);
+  fixture.cache.storage.get = () => {
+    throw new Error('保存禁止');
+  };
+  fixture.cache.storage.set = () => {
+    throw new Error('保存禁止');
+  };
+  await fixture.runCached();
+  assert.equal(evaluationCalls, 6);
+});
+
+test('再読込後も通常・ミントの数値を丸めず復元し、テーブル全体を走査しない', async () => {
+  for (const compressed of [false, true]) {
+    const fixture = await simulate(true, 'いじっぱり', true);
+    Object.assign(fixture.cache, createCache(new Map(), compressed));
+    const first = await fixture.runCached();
+    const source = fixture.cache.storage.get('pokemonEvaluateResultCache');
+    Object.assign(fixture.cache, createCache(fixture.cache.storage, compressed));
+    Object.defineProperty(fixture.evaluateTable, 'toJSON', {
+      value: () => {
+        throw new Error('基準テーブル全体を文字列化してはいけない');
+      },
+    });
+    const before = evaluationCalls;
+    const second = await fixture.runCached();
+    assert.deepEqual(second, first);
+    assert.equal(evaluationCalls, before);
+    assert.equal(JSON.parse(source)[1], compressed ? 'gzip' : 'json');
+  }
+});
+
+test('キャッシュが全件有効なら基準表の読込・転送を省き、ボックス変更時は全件再計算する', async () => {
+  const fixture = await simulate(true, 'いじっぱり', true);
+  await fixture.runCached();
+  assert.equal(fixture.stats.tableLoads, 1);
+  assert.equal(fixture.stats.requests.at(-1).evaluateTable, fixture.evaluateTable);
+  const before = evaluationCalls;
+  await fixture.runCached();
+  assert.equal(fixture.stats.tableLoads, 1);
+  assert.equal(fixture.stats.requests.at(-1).evaluateTable, null);
+  assert.equal(fixture.stats.requests.at(-1).evaluateResults.length, 2);
+  assert.equal(evaluationCalls, before);
+  fixture.result[0].box.memo = '変更';
+  await fixture.runCached();
+  assert.equal(fixture.stats.tableLoads, 2);
+  assert.equal(fixture.stats.requests.at(-1).evaluateResults, null);
+  assert.equal(evaluationCalls, before + 4);
+  fixture.config.summary.checklist.food.borderValue = 200;
+  await fixture.runCached();
+  assert.equal(fixture.stats.tableLoads, 3);
+  assert.equal(evaluationCalls, before + 8);
+});
+
+test('基準表なしでもチェックリスト該当・非該当とミント前後の結果を維持する', async () => {
+  const fixture = await simulate(true, 'いじっぱり', true);
+  const first = await fixture.runCached();
+  const second = await fixture.runCached();
+  assert.deepEqual(second, first);
+  assert.equal(second[0].hitCheckList.length, 0);
+  assert.deepEqual(second[1].hitCheckList.map((hit) => hit.type).sort(), [
+    'food',
+    'pokemon',
+    'skill',
+  ]);
+  assert.equal(fixture.stats.requests.at(-1).evaluateTable, null);
+});
+
+test('全体キャッシュの圧縮とWorker分割の変更を確認する', async () => {
+  const fixture = await simulate(true, 'いじっぱり', true);
+  const api = createCache(new Map(), true);
+  const sample = fixture.result[0].evaluateResult[30][base.name];
+  const boxes = Array.from({ length: 300 }, (_, index) => ({
+    ...fixture.result[0].box,
+    memo: String(index),
+  }));
+  const evaluations = boxes.map((box, index) => ({
+    result: Object.fromEntries(
+      [30, 50, 60, 70, 80].map((lv) => {
+        const entry = structuredClone(sample);
+        for (const [metricIndex, key] of ['energy', 'berry', 'food', 'skill'].entries()) {
+          const rate = (Math.sin(index * 5 + lv + metricIndex) + 1) / 2;
+          Object.assign(entry[key], {
+            rate,
+            ratio: rate * 1.23,
+            score: rate,
+            value: rate * 12345.6789,
+          });
+          Object.assign(entry[key].pureMint, {
+            rate: rate + 0.01,
+            ratio: rate * 1.4,
+            score: rate + 0.01,
+            value: rate * 15000.1234,
+          });
+        }
+        return [lv, { [base.name]: entry }];
+      }),
+    ),
+    hits: {},
+  }));
+  const parameters = (i, length) => ({
+    pokemonList: boxes.slice(
+      Math.floor((boxes.length * i) / length),
+      Math.floor((boxes.length * (i + 1)) / length),
+    ),
+  });
+  await api.callWithEvaluateCache(
+    { call: async () => [{ pokemonList: [], evaluateResults: evaluations }] },
+    null,
+    parameters,
+    fixture.config,
+    fixture.evaluateTable,
+    boxes,
+  );
+  const source = api.storage.get('pokemonEvaluateResultCache');
+  const originalLength = JSON.stringify({ evaluations }).length;
+  assert.ok(source.length < originalLength / 3);
+  Object.assign(api, createCache(api.storage, true));
+  const transferred = [];
+  await api.callWithEvaluateCache(
+    {
+      call: async (_progress, getParameters) => {
+        for (let i = 0; i < 3; i++) transferred.push(getParameters(i, 3));
+        return transferred.map(() => ({ pokemonList: [] }));
+      },
+    },
+    null,
+    parameters,
+    fixture.config,
+    {
+      getGeneratedAt: async () => fixture.evaluateTable.generatedAt,
+      load: () => {
+        throw new Error('全件ヒットなら読まない');
+      },
+    },
+    boxes,
+  );
+  assert.deepEqual(
+    transferred.map((request) => request.evaluateResults.length),
+    [100, 100, 100],
+  );
+  assert.ok(transferred.every((request) => request.evaluateTable === null));
+  console.log(`容量比較（300匹×5レベル・仮データ）: ${originalLength} → ${source.length}文字`);
+});
+
+test('保存上限を超えても一部分だけを保存せず、全員分をメモリで再利用する', async () => {
+  const fixture = await simulate(true, 'いじっぱり', true);
+  const api = createCache();
+  const boxes = fixture.result.map((pokemon) => ({ ...pokemon.box }));
+  boxes[0].memo = 'x'.repeat(600000);
+  const evaluations = fixture.result.map((pokemon) => ({
+    result: pokemon.evaluateResult,
+    hits: {},
+  }));
+  let loads = 0;
+  const source = {
+    getGeneratedAt: async () => 1,
+    load: async () => {
+      loads++;
+      return fixture.evaluateTable;
+    },
+  };
+  const parameters = () => ({ pokemonList: boxes });
+  await api.callWithEvaluateCache(
+    { call: async () => [{ pokemonList: [], evaluateResults: evaluations }] },
+    null,
+    parameters,
+    fixture.config,
+    source,
+    boxes,
+  );
+  assert.equal(api.storage.has('pokemonEvaluateResultCache'), false);
+  let restored;
+  await api.callWithEvaluateCache(
+    {
+      call: async (_progress, getParameters) => {
+        restored = getParameters(0, 1);
+        return [{ pokemonList: [] }];
+      },
+    },
+    null,
+    parameters,
+    fixture.config,
+    source,
+    boxes,
+  );
+  assert.equal(loads, 1);
+  assert.equal(restored.evaluateTable, null);
+  assert.equal(restored.evaluateResults.length, boxes.length);
+});
+
+test('厳選対象外でもグラフ用の最良値を保持し、ミント後の値を反映できる', async () => {
+  const {
+    result: [before, after],
+    config,
+    evaluateTable,
+  } = await simulate(false, 'いじっぱり', true);
+  config.summary.checklist.food.enableMap[food.name] = false;
+  config.summary.checklist.skill.enableMap[skill.name] = false;
+  config.summary.checklist.skill.skillSpecialtyOnly = true;
+  const checkList = new CheckList(config, evaluateTable);
+  for (const [method, name, key] of [
+    ['foodCheckList', food.name, (row) => row.food.name],
+    ['skillCheckList', skill.name, (row) => row.skill.name],
+  ]) {
+    const normal = checkList[method](config, [before]);
+    const mint = checkList[method](config, [after]);
+    const combined = checkList[method](config, [before, after]);
+    assert.equal(normal.dataList.length, 0);
+    assert.equal(combined.dataList.length, 0);
+    assert.equal(normal.bestScoreMap[name], 40);
+    assert.equal(withMintChecked(normal, mint, key, combined).bestScoreMap[name], 60);
+    assert.equal(checkList[method](config, []).bestScoreMap[name], undefined);
   }
 });

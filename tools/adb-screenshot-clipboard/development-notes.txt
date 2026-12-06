@@ -36,10 +36,22 @@ URLのsessionが指定された場合、WebSocketのクエリーにも同じsess
 {"type":"error","message":"エラー内容"}に表示し、アプリは終了しません。
 接続が異常切断された場合は再接続を待ちます。
 
+■ Android端末から食材バッグを取得
+
+チーム編成の「スマホ画面から読取」では、次の食材バッグ取得モードを使います。
+  pokesle-adb-screenshot://capture?mode=food-bag&port=23721&session=<session>
+  ws://127.0.0.1:23721/food-bag?session=<session>
+接続時にPNGを送り、以後はブラウザ側で確認したボタンのタップ・長押しと縦スワイプだけを受け付けます。
+操作を指定するJSONは type が tap、back、scroll のいずれかで、x、y、および
+scroll 時の toY は画面寸法に対する比率です。操作後は描画を待ってPNGを返します。
+操作前にはAndroid上でポケモンスリープのウィンドウにフォーカスがあることを確認します。
+ブラウザ切断時はサーバーを終了します。直接実行は --mode food-bag --port 23721 を指定します。
+
 ■ 従来のクリップボード取得
 
-端末が 1 台だけ接続されていれば、AdbScreenshotClipboard.exe を直接実行するだけで、
-スクリーンショットをクリップボードへコピーできます。
+引数なしの直接起動では、設定済みの adb.exe で adb devices -l を実行し、端末一覧を
+表示します。コンソールではキー入力で終了します。撮影には --serial または --adb を
+付けて起動します。ブラウザ連携では登録済みプロトコルから --protocol を渡します。
 
 ■ 開発時のビルド
 

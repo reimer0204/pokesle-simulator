@@ -3,8 +3,11 @@ import config from '../models/config.ts';
 import PokemonBox from '../models/pokemon-box/pokemon-box';
 import PopupBase from './util/popup-base.vue';
 import InputCheckbox from './form/input-checkbox.vue';
+import Popup from '../models/popup/popup';
+import QrCodePopup from './qr-code-popup.vue';
 
 const $emit = defineEmits(['close']);
+const hasUrl = computed(() => !!config.pokemonBox.gs.url?.trim());
 
 function exportSpreadsheet() {
   PokemonBox.exportGoogleSpreadsheet();
@@ -20,6 +23,12 @@ async function importSpreadsheet() {
 
 function copyUrl() {
   navigator.clipboard.writeText(config.pokemonBox.gs.url);
+}
+
+function showQrCode() {
+  if (hasUrl.value) {
+    Popup.show(QrCodePopup, { url: config.pokemonBox.gs.url });
+  }
 }
 
 </script>
@@ -59,14 +68,25 @@ const doGet = (e) => {
         <li>表示されたウェブアプリのURLと、やり取りに使用するシート名を下記に入力</li>
       </ol>
 
-      <div class="flex-row-start-center gap-5px">
+      <div class="url-actions flex-row-start-center gap-5px">
         <InputPassword class="flex-110" type="password" v-model="config.pokemonBox.gs.url" placeholder="ウェブアプリのURLを入力" />
         <FormButton @click="copyUrl">コピー</FormButton>
+        <FormButton
+          @click="showQrCode"
+          :disabled="!hasUrl"
+        >
+          2次元コードを表示
+        </FormButton>
       </div>
       <InputText type="text" v-model="config.pokemonBox.gs.sheet" placeholder="連携用シート名" />
       <small>エクスポート時に一度シートの内容はクリアされるので、連携用のまっさらなシートを用意してください。</small>
 
       <InputCheckbox v-model="config.pokemonBox.gs.autoExport">ポケモンの情報を編集する度にエクスポートする</InputCheckbox>
+      <InputCheckbox
+        v-model="config.pokemonBox.gs.syncConfig"
+      >
+        設定も同期する
+      </InputCheckbox>
 
       <FormButton @click="exportSpreadsheet">エクスポート</FormButton>
       <FormButton @click="importSpreadsheet" class="mt-50px">インポート</FormButton>
@@ -82,6 +102,14 @@ const doGet = (e) => {
     display: flex;
     flex-direction: column;
     gap: 5px;
+  }
+
+  .url-actions {
+    flex-wrap: wrap;
+
+    input {
+      min-width: 0;
+    }
   }
 
   code {
@@ -105,6 +133,12 @@ const doGet = (e) => {
   .vr {
     width: 1px;
     background-color: #888;
+  }
+}
+
+@media (max-width: 600px), (max-width: 900px) and (max-height: 500px) {
+  .url-actions input {
+    flex-basis: 100% !important;
   }
 }
 </style>
