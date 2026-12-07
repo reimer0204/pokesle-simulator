@@ -26,6 +26,7 @@ export class SkillDefinition implements SkillType {
   skillSpecialtyOnly?: boolean;
   foodList?: any[];
   evaluateEnergy?: number[];
+  reactivateTrials?: number[];
 
   constructor({ specification, ...definition }: SkillDefinitionInput) {
     Object.assign(this, { category: 'etc', ...definition });

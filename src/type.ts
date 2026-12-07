@@ -85,6 +85,7 @@ interface SkillType {
   team?: boolean;
   success?: number;
   evaluateEnergy?: number[];
+  reactivateTrials?: number[];
   genki?: boolean;
   shard?: boolean;
   energyOnly?: boolean;

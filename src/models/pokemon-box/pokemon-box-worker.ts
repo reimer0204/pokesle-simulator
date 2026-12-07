@@ -700,6 +700,7 @@ addEventListener('message', async (event) => {
 
             case 'いやしのはどう(げんきエールS)':
             case 'おてつだいサポートS':
+            case 'おてつだいカバーS':
             case 'おてつだいブースト': {
               let pickupEnergySum = [
                 ...pickupEnergyPerHelpTop5
@@ -709,7 +710,9 @@ addEventListener('message', async (event) => {
               ].reduce((a, x) => a + x.pickupEnergyPerHelp, 0);
               let helpNum = 0;
               if (skill.name == 'おてつだいブースト') helpNum = effect.max;
-              if (skill.name == 'おてつだいサポートS') helpNum = effect / 5;
+              if (skill.name == 'おてつだいサポートS' || skill.name == 'おてつだいカバーS') {
+                helpNum = effect / 5;
+              }
               if (skill.name == 'いやしのはどう(げんきエールS)') helpNum = (effect.help2 * 2) / 5;
               supportSkillEnergy += pickupEnergySum * helpNum;
               break;

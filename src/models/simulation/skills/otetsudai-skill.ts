@@ -105,6 +105,29 @@ export class HelpSupportSkill extends BaseHelpSkill {
   }
 }
 
+export class HelpCoverSkill extends HelpSupportSkill {
+  static skillDefinitions = [
+    new SkillDefinition({
+      name: 'おてつだいカバーS',
+      effect: [3, 3, 4, 4, 5, 6, 7],
+      reactivateTrials: [1, 2, 2, 3, 4, 5, 6],
+      team: true,
+      category: 'support',
+    }),
+  ];
+
+  evaluate(context: SkillEvaluationContext): SkillEvaluationResult {
+    const result = super.evaluate(context);
+    if (context.mode != PokemonSimulatorMode.TEAM) {
+      // おてつだい分とは別に、ほっぺすりすりと同じ近似で追加発動分を評価する。
+      result.energyPerSkill +=
+        context.config.selectEvaluate.skillEnergy[context.skill.name]?.[context.skillLv] ??
+        context.skill.evaluateEnergy[context.skillLv];
+    }
+    return result;
+  }
+}
+
 export class HelpBoostSkill extends BaseHelpSkill {
   static skillDefinitions = [
     new SkillDefinition({
@@ -132,6 +155,7 @@ export class HelpBoostSkill extends BaseHelpSkill {
 
 export const skillDefinitions = [
   ...HelpSupportSkill.skillDefinitions,
+  ...HelpCoverSkill.skillDefinitions,
   ...HelpBoostSkill.skillDefinitions,
 ];
 
@@ -140,4 +164,55 @@ for (const definition of HelpSupportSkill.skillDefinitions) {
 }
 for (const definition of HelpBoostSkill.skillDefinitions) {
   definition.specification = (level) => helpSpecification(definition.effect[level], true);
+}
+for (const definition of HelpCoverSkill.skillDefinitions) {
+  definition.specification = (level) => {
+    const specification = helpSpecification(definition.effect[level], false);
+    specification.resultLabel = 'スキル評価（チームはきのみ部分）';
+    specification.effectList = [
+      { label: '追加おてつだい数', value: definition.effect[level], unit: '回' },
+      { label: '追加発動の抽選回数', value: definition.reactivateTrials![level], unit: '回' },
+    ];
+    specification.inputs.push(
+      fixedSpecificationInput(
+        'reactivateTrials',
+        '追加発動の抽選回数',
+        definition.reactivateTrials![level],
+        '回',
+      ),
+      specificationInput(
+        'reactivateEnergy',
+        '追加発動の評価値（設定値で上書き可）',
+        definition.evaluateEnergy![level],
+        'エナジー',
+      ),
+    );
+    for (const input of specification.inputs) {
+      if (input.key == 'supportScore') input.visibleModes = [PokemonSimulatorMode.SELECT];
+      if (input.key == 'berryEnergyPerHelp' || input.key == 'foodRate') {
+        input.visibleModes = [PokemonSimulatorMode.TEAM];
+      }
+      if (input.key == 'reactivateEnergy') {
+        input.visibleModes = [PokemonSimulatorMode.SELECT, PokemonSimulatorMode.ABOUT];
+      }
+    }
+    for (const mode of specification.modes) {
+      if (mode.id != PokemonSimulatorMode.TEAM) {
+        mode.description =
+          mode.id == PokemonSimulatorMode.SELECT
+            ? 'おてつだい数にサポート役の基準値を掛け、追加発動分の評価値を加算します。'
+            : 'おてつだい分はボックス内の上位個体による支援評価へ加算し、この試算では追加発動分だけを表示します。';
+        mode.formula +=
+          '\n追加発動分 = 追加発動の評価値 × 最終抽選の重み\n最終評価へ追加発動分を加算';
+      } else {
+        mode.description +=
+          ' 自分以外の1匹に対し、指定回数の追加発動抽選を行い、対象側のスキル回数へ反映します。';
+      }
+    }
+    const calculateHelp = specification.calculate;
+    specification.calculate = (values, mode) =>
+      calculateHelp(values, mode) +
+      (mode == PokemonSimulatorMode.TEAM ? 0 : values.reactivateEnergy * values.weight);
+    return specification;
+  };
 }

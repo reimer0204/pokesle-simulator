@@ -286,8 +286,9 @@ function getTeamShareText(result: SimulationResult['teamList'][number]) {
     pokemonText,
     cookingText,
     `スコア：${Math.round(result.score).toLocaleString()}`,
-    '',
     'https://reimer0204.github.io/pokesle-simulator',
+    '',
+    '#ポケスリ #ポケスリシミュ',
   ].join('\n');
 }
 

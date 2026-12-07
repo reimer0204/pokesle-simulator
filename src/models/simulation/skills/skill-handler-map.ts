@@ -25,7 +25,7 @@ import {
   MoonlightHealSkill,
 } from './genki-heal-skill';
 import HealingWaveSkill from './iyashi-no-hadou-skill';
-import { HelpBoostSkill, HelpSupportSkill } from './otetsudai-skill';
+import { HelpBoostSkill, HelpCoverSkill, HelpSupportSkill } from './otetsudai-skill';
 import MeteorShowerSkill from './meteor-shower-skill';
 import MinusSkill from './minus-skill';
 import MoonPrayerSkill from './tsuki-no-inori-skill';
@@ -55,6 +55,7 @@ const meteorShowerSkill = new MeteorShowerSkill();
 const moonPrayerSkill = new MoonPrayerSkill();
 const healingWaveSkill = new HealingWaveSkill();
 const helpSupportSkill = new HelpSupportSkill();
+const helpCoverSkill = new HelpCoverSkill();
 const helpBoostSkill = new HelpBoostSkill();
 const presentSkill = new PresentSkill();
 const buildUpSkill = new BuildUpSkill();
@@ -87,6 +88,7 @@ export const skillHandlerMap = new Map<string, SkillHandler>([
   ['みかづきのいのり(げんきオールS)', moonPrayerSkill],
   ['いやしのはどう(げんきエールS)', healingWaveSkill],
   ['おてつだいサポートS', helpSupportSkill],
+  ['おてつだいカバーS', helpCoverSkill],
   ['おてつだいブースト', helpBoostSkill],
   ['プレゼント(食材ゲットS)', presentSkill],
   ['ビルドアップ(料理アシストS)', buildUpSkill],

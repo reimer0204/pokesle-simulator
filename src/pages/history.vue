@@ -23,6 +23,18 @@ config.version.history = Version.HISTORY;
 
     <h2 class="mt-10px">更新履歴</h2>
 
+    <HistoryItem date="2026/12/7">
+      <ul>
+        <li>
+          機能改善
+          <ul>
+            <li>ガーディ(ヒスイのすがた)/ウインディ(ヒスイのすがた)追加</li>
+            <li>おてつだいカバーS対応</li>
+          </ul>
+        </li>
+      </ul>
+    </HistoryItem>
+
     <HistoryItem date="2026/12/6 (2)">
       <ul>
         <li>

@@ -64,6 +64,7 @@ CheekRubSkill.skillDefinitions = [
   new SkillDefinition({
     name: 'ほっぺすりすり(げんきエールS)',
     effect: [9, 12, 16, 20, 27, 35].map((x) => ({ other: x / 5 })),
+    reactivateTrials: [2, 3, 4, 5, 6, 7],
     team: true,
     genki: true,
     category: 'heal',
