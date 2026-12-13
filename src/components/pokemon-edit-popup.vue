@@ -1301,6 +1301,10 @@ const candyInfo = computed(() => {
       color: var(--color-danger);
     }
 
+    :deep(.nature-select button) {
+      padding-inline: 0;
+    }
+
     select {
       width: 150px;
     }

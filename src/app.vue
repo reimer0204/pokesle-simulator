@@ -262,6 +262,7 @@ document.addEventListener('visibilitychange', () => {
 
   .new-version {
     text-align: center;
+    align-self: center;
     background-color: var(--color-accent);
     padding: 4px 12px;
     border-radius: 5px;
