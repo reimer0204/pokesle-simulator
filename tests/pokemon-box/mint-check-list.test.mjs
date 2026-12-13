@@ -59,7 +59,7 @@ const Pokemon = { list: [base], map: { [base.name]: base } };
 const masters = { Food: { list: [food], map: { [food.name]: food } }, Cooking: { list: [] } };
 const specialPokemonEvaluate = loadModule(
   '../../src/models/simulation/special-pokemon-evaluate.ts',
-  {},
+  { '../../data/nature': { default: {} } },
 );
 const { CheckList, withMintChecked } = loadModule('../../src/models/check-list.ts', {
   '@/data/food_and_cooking': masters,
@@ -98,7 +98,7 @@ class Simulator {
   dump() {}
 }
 
-async function simulate(pureMint, nature = 'いじっぱり', withContext = false) {
+async function simulate(pureMint, nature = 'いじっぱり', withContext = false, overrides = {}) {
   let listener;
   let result;
   loadModule(
@@ -136,6 +136,7 @@ async function simulate(pureMint, nature = 'いじっぱり', withContext = fals
   );
   const config = {
     cleaning: true,
+    ...overrides,
     pureMint,
     pureMintNature: 'がんばりや',
     selectEvaluate: { levelList: { 30: true } },
@@ -676,4 +677,32 @@ test('厳選対象外でもグラフ用の最良値を保持し、ミント後�
     assert.equal(withMintChecked(normal, mint, key, combined).bestScoreMap[name], 60);
     assert.equal(checkList[method](config, []).bestScoreMap[name], undefined);
   }
+});
+
+test('進化仮定の抑止と独立してチェックリスト判定を有効化できる', async () => {
+  const enabled = await simulate(false, 'がんばりや', false, {
+    cleaning: false,
+    checkListEnabled: true,
+  });
+  assert.ok(enabled.every((pokemon) => pokemon.hitCheckList.length === 3));
+  const disabled = await simulate(false, 'がんばりや', false, {
+    cleaning: true,
+    checkListEnabled: false,
+  });
+  assert.ok(disabled.every((pokemon) => pokemon.hitCheckList.length === 0));
+});
+
+test('チェックリスト判定の有効化でボックス全体のキャッシュを無効化する', async () => {
+  const context = await simulate(false, 'がんばりや', true, {
+    cleaning: false,
+    checkListEnabled: false,
+  });
+  const initial = await context.runCached();
+  assert.ok(initial.every((pokemon) => pokemon.hitCheckList.length === 0));
+  await context.runCached();
+  assert.equal(context.stats.tableLoads, 1);
+  context.config.checkListEnabled = true;
+  const enabled = await context.runCached();
+  assert.equal(context.stats.tableLoads, 2);
+  assert.ok(enabled.every((pokemon) => pokemon.hitCheckList.length === 3));
 });

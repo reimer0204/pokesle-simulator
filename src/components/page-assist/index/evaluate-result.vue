@@ -41,41 +41,52 @@ const resultList = computed(() => {
   return afterList.value.map(after => {
     let value: number;
     let diff;
+    let originalValue: number | undefined;
 
     if (evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.pureMint) {
       value = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.pureMint?.[score.value];
-      const original = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.[score.value];
-      if (value != null && original != null) {
-        diff = value - original;
+      originalValue = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.[score.value];
+      if (value != null && originalValue != null) {
+        diff = value - originalValue;
       }
     } else {
       value = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.[score.value];
     }
 
-    let result = null;
-    if (value != null) {
-      if (score.value == 'score')      result = `${(value * 100).toFixed(1)}%`
-      else if (type.value != 'energy') result = `${value.toFixed(1)}`
-      else                             result = Math.round(value).toLocaleString();
-    }
+    const result = formatResult(value);
+    const originalResult = diff != null ? formatResult(originalValue) : null;
 
     return {
       after,
       isBest: (afterList.value.length > 1) && evaluateResult.value?.[props.lv]?.best?.[type.value]?.name == after,
       result,
+      originalResult,
       diff,
     }
   })
 })
+
+function formatResult(value: number | null | undefined) {
+  if (value == null) return null;
+  if (score.value == 'score') return `${(value * 100).toFixed(1)}%`;
+  if (type.value != 'energy') return value.toFixed(1);
+  return Math.round(value).toLocaleString();
+}
+
+const hasMintDiff = computed(() => resultList.value.some(item => item.diff != null));
+const columnWidth = computed(() => config.pokemonList.selectDetail
+  ? (hasMintDiff.value ? '150px' : '100px')
+  : '6em'
+);
 
 const numWidth = computed(() => type.value == 'energy' && score.value == 'value' ? 50 : 50)
 
 </script>
 
 <template>
-  <div class="flex-column gap-5px" :style="{ width: config.pokemonList.selectDetail ? '100px' : '6em' }">
+  <div class="flex-column gap-5px" :style="{ width: columnWidth }">
     <div
-      v-for="{ after, isBest, result, diff } in resultList"
+      v-for="{ after, isBest, result, originalResult, diff } in resultList"
       :class="{
         'fw-b': isBest,
         'flex-row-end-center': config.pokemonList.selectDetail,
@@ -97,12 +108,15 @@ const numWidth = computed(() => type.value == 'energy' && score.value == 'value'
       </div>
       <div
         v-if="diff != null"
-        class="diff"
+        class="diff flex-row-end-center gap-3px"
         :class="{ plus: diff > 0, minus: diff < 0 }"
       >
-        <template v-if="score == 'score'"     >{{ `${(diff > 0 ? '+' : '')}${(diff * 100).toFixed(1)}%` }}</template>
-        <template v-else-if="type != 'energy'">{{ `${(diff > 0 ? '+' : '')}${diff.toFixed(1)}` }}</template>
-        <template v-else                      >{{ `${(diff > 0 ? '+' : '')}` + Math.round(diff).toLocaleString() }}</template>
+        <small v-if="originalResult != null" class="original">{{ originalResult }}</small>
+        <span>
+          <template v-if="score == 'score'"     >{{ `${(diff > 0 ? '+' : '')}${(diff * 100).toFixed(1)}%` }}</template>
+          <template v-else-if="type != 'energy'">{{ `${(diff > 0 ? '+' : '')}${diff.toFixed(1)}` }}</template>
+          <template v-else                      >{{ `${(diff > 0 ? '+' : '')}` + Math.round(diff).toLocaleString() }}</template>
+        </span>
       </div>
     </div>
   </div>
@@ -121,6 +135,14 @@ const numWidth = computed(() => type.value == 'energy' && score.value == 'value'
 }
 
 .diff {
+  white-space: nowrap;
+
+  .original {
+    color: var(--color-muted);
+    font-size: 80%;
+    font-weight: normal;
+  }
+
   &.plus {
     color: red;
   }

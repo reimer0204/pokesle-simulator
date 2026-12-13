@@ -5,6 +5,7 @@ import { getSyncConfig, validateSyncConfig } from './config-sync';
 import SubSkill from '@/data/sub-skill';
 import { migrateEvaluateConfig } from './evaluate-setting';
 import { migrateFieldSettings } from './field-setting';
+import { normalizeBoxDisplayPresets } from './pokemon-box/box-display-presets';
 import {
   migrateCheckListPokemonCondition,
   migratePokemonTargetFriendPoint,
@@ -54,6 +55,11 @@ function migrateConfig(cookieConfig: any) {
       ? 2
       : 0;
   }
+  cookieConfig.pokemonList ??= {};
+  cookieConfig.pokemonList.displayPresets = normalizeBoxDisplayPresets(
+    cookieConfig.pokemonList.displayPresets,
+    cookieConfig,
+  );
   if (savedConfigVersion < EVALUATE_SETTING_MIGRATION_VERSION) {
     migrateEvaluateConfig(cookieConfig.selectEvaluate);
     migrateEvaluateConfig(cookieConfig.tmpEvaluate);

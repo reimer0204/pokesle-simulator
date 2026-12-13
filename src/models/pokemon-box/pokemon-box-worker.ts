@@ -44,7 +44,7 @@ addEventListener('message', async (event) => {
     const evaluateResults: any[] = [];
 
     const checkList =
-      !cachedEvaluations && (config.simulation.fix || config.cleaning)
+      !cachedEvaluations && (config.simulation.fix || (config.checkListEnabled ?? config.cleaning))
         ? new CheckList(config, evaluateTable)
         : null;
 

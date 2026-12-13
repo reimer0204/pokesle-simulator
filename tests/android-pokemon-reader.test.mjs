@@ -245,10 +245,6 @@ test('読み取れない画面と未完了の画像では継続し、次の画�
   await socket.onmessage({ data: new Blob() });
   assert.equal(socket.readyState, 1);
   assert.deepEqual(socket.sent, []);
-  api.images.push({ ...empty, nature: full.nature });
-  await socket.onmessage({ data: new Blob() });
-  assert.equal(socket.readyState, 1);
-  assert.deepEqual(socket.sent, []);
   api.images.push(full);
   await socket.onmessage({ data: new Blob() });
   assert.deepEqual(socket.sent, ['next']);
@@ -256,4 +252,30 @@ test('読み取れない画面と未完了の画像では継続し、次の画�
   await socket.onmessage({ data: new Blob() });
   await done;
   assert.deepEqual(socket.sent, ['next', 'close']);
+});
+
+test('未読項目が続くと3回で停止し、画像を解析前に通知する', async () => {
+  const api = setup();
+  const reader = new api.default();
+  const statuses = [];
+  const frames = [];
+  const done = reader.read(
+    () => assert.fail('未完了の画像を登録しない'),
+    (status) => statuses.push(status),
+    (image) => frames.push(image),
+  );
+  const rejected = assert.rejects(done, /せいかく/);
+  const socket = api.sockets[0];
+  socket.open();
+  const image = new Blob();
+  for (let i = 0; i < 3; i++) {
+    api.images.push({ ...full, nature: null });
+    await socket.onmessage({ data: image });
+  }
+  await rejected;
+  assert.equal(frames.length, 3);
+  assert.equal(frames[0], image);
+  assert.ok(statuses.some((status) => status.includes('せいかく')));
+  assert.deepEqual(socket.sent, ['close']);
+  assert.equal(api.timers.size, 0);
 });

@@ -157,6 +157,43 @@ function setSubSkillRarity(lineList: OcrLine[], sourceCanvas: HTMLCanvasElement)
   }
 }
 
+function findColoredSubSkillRegions(sourceCanvas: HTMLCanvasElement): ImageRegion[] {
+  const { width, height } = sourceCanvas;
+  const { data } = sourceCanvas.getContext('2d', { willReadFrequently: true })!
+    .getImageData(0, 0, width, height);
+  const regions: ImageRegion[] = [];
+  for (const left of [0.075, 0.525]) {
+    const x0 = Math.round(width * left);
+    const x1 = Math.round(width * (left + 0.4));
+    let start = -1;
+    let last = -1;
+    const finish = () => {
+      if (start >= 0 && last - start >= width * 0.04 && last - start <= width * 0.14) {
+        regions.push({ x: x0, y: start, width: x1 - x0, height: last - start + 1 });
+      }
+      start = -1;
+    };
+    // 食材の円やメインスキルの外枠を除き、左右の列の大部分が金・青色の横長枠だけを拾う。
+    for (let y = Math.round(height * 0.3); y < height; y += 2) {
+      let colored = 0;
+      let count = 0;
+      for (let x = x0; x < x1; x += 4) {
+        const i = (y * width + x) * 4;
+        const [red, green, blue] = [data[i], data[i + 1], data[i + 2]];
+        if ((red >= 185 && green >= 155 && red - blue >= 20 && green - blue >= 5)
+          || (green >= 205 && blue >= 215 && blue - red >= 8)) colored++;
+        count++;
+      }
+      if (colored / count >= 0.6) {
+        if (start < 0) start = y;
+        last = y;
+      } else if (start >= 0 && y - last > width * 0.025) finish();
+    }
+    finish();
+  }
+  return regions;
+}
+
 function normalizeText(text: string) {
   return text
     .normalize('NFKC')
@@ -165,6 +202,7 @@ function normalizeText(text: string) {
     .replace(/[．。]/g, '.')
     // 小さい濁点が別文字になりやすい定型語は、類似度計算の前に代表的な崩れを戻す。
     .replace(/ボ[ポボ]+ー/g, 'ボー')
+    .replace(/おく[びぴ]+ょう/g, 'おくびょう')
     .replace(/おてつた?だ(?:た?だ)+い/g, 'おてつだい');
 }
 
@@ -212,7 +250,8 @@ function getTextSimilarity(expected: string, actual: string) {
 function findBestLine(name: string, lineList: OcrLine[]) {
   return lineList
     .map(line => ({ line, score: getTextSimilarity(name, line.text) }))
-    .toSorted((a, b) => b.score - a.score)[0];
+    .toSorted((a, b) => b.score - a.score)[0]
+    ?? { line: { text: '', x0: 0, y0: 0, x1: 0, y1: 0 }, score: 0 };
 }
 
 function splitSubSkillLine(line: OcrLine) {
@@ -419,7 +458,11 @@ function correctLevel(
 function estimatePokemon(result: PokemonStatusImageResult, foodRecognitionList: FoodRecognition[]) {
   const actualHelpTime = parseHelpTime(result.helpTime);
   const scoreList = Pokemon.list.map(pokemon => {
-    const nameSimilarity = result.name ? getTextSimilarity(pokemon.name, result.name) : 0;
+    // ゲームの表示名には「(ヒスイのすがた)」等が付かない。表示名は同じ条件で比べ、姿は食材・スキル等で区別する。
+    const displayName = pokemon.name.replace(/\([^)]*\)/g, '');
+    const nameSimilarity = result.name
+      ? Math.max(getTextSimilarity(pokemon.name, result.name), getTextSimilarity(displayName, result.name))
+      : 0;
     const skillSimilarity = result.mainSkillName
       ? getSkillSimilarity(pokemon.skill.name, result.mainSkillName)
       : 0;
@@ -465,7 +508,8 @@ function estimatePokemon(result: PokemonStatusImageResult, foodRecognitionList: 
   if (!best || best.score < 8) return null;
 
   // 同点に近い候補を無理に確定すると補正自体が誤りになるため、名前の強い一致か十分な点差を必要とする。
-  const hasEnoughDifference = best.nameSimilarity >= 0.8 || best.score - (second?.score ?? 0) >= 0.75;
+  const hasEnoughDifference = (best.nameSimilarity >= 0.8 && (second?.nameSimilarity ?? 0) < 0.8)
+    || best.score - (second?.score ?? 0) >= 0.75;
   return hasEnoughDifference ? best.pokemon : null;
 }
 
@@ -530,19 +574,35 @@ function parseData(
   foodRecognitionList: FoodRecognition[],
   primaryLineList = lineList,
   sourceCoordinateLineList = lineList,
+  subSkillSourceLineList = sourceCoordinateLineList.flatMap(splitSubSkillLine),
 ): PokemonStatusImageResult {
   const normalizedRawText = normalizeText(rawText);
-  const levelLineList = primaryLineList
+  const getLevelLines = (lines: OcrLine[]) => lines
     .map(line => ({ line, match: normalizeText(line.text).match(/Lv\.?([0-9]{1,3})(.*)/i) }))
     .filter((item): item is { line: OcrLine, match: RegExpMatchArray } => item.match != null)
     .toSorted((a, b) => a.line.y0 - b.line.y0);
+  // 元画像で細いLv表記を落とした場合だけ、二値化・枠抽出画像の同じ座標から補う。
+  const primaryLevelLineList = getLevelLines(primaryLineList);
+  const fallbackLevelLineList = getLevelLines(sourceCoordinateLineList);
+  const levelLineList = primaryLevelLineList.length ? primaryLevelLineList : fallbackLevelLineList;
 
   // 一番上のLv表記が個体レベルで、その同じ行の残りがポケモン名またはニックネームになる。
   const pokemonLevelLine = levelLineList[0];
   const lv = pokemonLevelLine ? Number(pokemonLevelLine.match[1]) : null;
-  const parsedName = pokemonLevelLine?.match[2]
+  const inlineName = pokemonLevelLine?.match[2]
     .replace(/^[.:・\-]+/, '')
     .trim() ?? '';
+  // Lvと名前が別のOCR行に分かれても、右隣かつ同じ高さの文字だけを名前として結び付ける。
+  const nameLine = pokemonLevelLine && sourceCoordinateLineList
+    .filter(line => line.x0 >= pokemonLevelLine.line.x1
+      && line.x0 - pokemonLevelLine.line.x1 <= (pokemonLevelLine.line.y1 - pokemonLevelLine.line.y0) * 6
+      && Math.abs((line.y0 + line.y1) / 2 - (pokemonLevelLine.line.y0 + pokemonLevelLine.line.y1) / 2)
+        <= Math.max(line.y1 - line.y0, pokemonLevelLine.line.y1 - pokemonLevelLine.line.y0) * 0.75
+      && /[ぁ-んァ-ヶ一-龠a-z]/i.test(line.text)
+      && !/^Lv/i.test(normalizeText(line.text))
+    )
+    .toSorted((left, right) => left.x0 - right.x0)[0];
+  const parsedName = inlineName || nameLine?.text.trim() || '';
 
   // 1時間を超えるポケモンでは「時間」を含めて取得し、末尾の「17分53秒」だけを短い個体として扱わない。
   const helpTimeMatch = normalizedRawText.match(/(?:(\d+)時間)?(\d+)分(\d+)秒/);
@@ -560,22 +620,28 @@ function parseData(
     })))
     .toSorted((left, right) => right.match.score - left.match.score)[0];
 
-  // メインスキル名と同じ元画像OCRから座標を取り、名前より下にあるLv表記だけをスキルレベル候補にする。
+  // メインスキル名と同じ行または下にあるLv表記だけを候補にし、元画像で欠けた場合は他の認識結果で補う。
   // これにより、食材欄の「Lv.60」が「Lv.6o」と誤認されても、その先頭の6を拾わない。
-  const primaryMainSkillLine = mainSkill
+  const primaryMainSkillMatch = mainSkill
     ? getSkillAliasList(mainSkill.name)
       .map(alias => findBestLine(alias, primaryLineList))
       .toSorted((left, right) => right.score - left.score)[0]
     : null;
-  const mainSkillLv = levelLineList
-    .filter(item => item.line.y0 > (primaryMainSkillLine?.line?.y0 ?? pokemonLevelLine?.line.y0 ?? -1)
-      && Number(item.match[1]) <= 7
+  const primaryMainSkillLine = primaryMainSkillMatch && primaryMainSkillMatch.score >= 0.65
+    ? primaryMainSkillMatch
+    : mainSkill?.match;
+  const findMainSkillLv = (levels: typeof levelLineList) => levels
+    .filter(item => (primaryMainSkillLine && primaryMainSkillLine.score >= 0.65
+      ? item.line.y0 >= primaryMainSkillLine.line.y0 - 5
+      : item.line.y0 > (pokemonLevelLine?.line.y0 ?? -1))
+      && Number(item.match[1]) >= 1 && Number(item.match[1]) <= 7
     )
     .map(item => Number(item.match[1]))[0] ?? null;
+  const mainSkillLv = findMainSkillLv(primaryLevelLineList) ?? findMainSkillLv(fallbackLevelLineList);
 
   // 元画像側で見出しを読めない場合もあるため、同じ座標系を持つ二値画像側を含めて下端を探す。
   const primaryDetailStatusLine = findBestLine('詳細ステータス', sourceCoordinateLineList);
-  const subSkillLineList = sourceCoordinateLineList.filter(line =>
+  const subSkillLineList = subSkillSourceLineList.filter(line =>
     line.y0 > (primaryMainSkillLine?.line?.y0 ?? pokemonLevelLine?.line.y0 ?? -1)
       // 見出しは一部しか読めないことがあるため、低めの一致率でも位置境界として採用する。
       && (primaryDetailStatusLine?.score < 0.45 || line.y0 < primaryDetailStatusLine.line.y0)
@@ -584,7 +650,6 @@ function parseData(
   // 2列のスキルが1つのOCR行に結合されることがあるため、空白と罫線で分けた領域ごとに候補を割り当てる。
   // 詳細ステータスより下を除外し、「おてつだいスピード」の評価表示をサブスキルと誤認しないようにする。
   const subSkillList = subSkillLineList
-    .flatMap(splitSubSkillLine)
     .map(line => SubSkill.list
       .map(subSkill => {
         const textScore = getTextSimilarity(subSkill.name, line.text);
@@ -1167,11 +1232,9 @@ export default class PokemonStatusImageReader {
     const worker = await this.#getWorker(onProgress);
 
     // 元画像は色付き文字、二値画像は枠内の文字に強いため、両方の結果を合わせて項目の欠落を減らす。
-    const [rawResult, binaryResult, foodList] = await Promise.all([
-      worker.recognize(sourceCanvas, {}, { text: true, blocks: true }),
-      worker.recognize(textCanvas, {}, { text: true, blocks: true }),
-      recognizeFoodList(sourceCanvas),
-    ]);
+    const rawResult = await worker.recognize(sourceCanvas, {}, { text: true, blocks: true });
+    const binaryResult = await worker.recognize(textCanvas, {}, { text: true, blocks: true });
+    const foodList = await recognizeFoodList(sourceCanvas);
     const greenOutlineRegionList = findGreenOutlineRegions(sourceCanvas);
     const sourceCoordinateRegionCanvas = createSourceCoordinateRegionCanvas(sourceCanvas, [
       ...greenOutlineRegionList,
@@ -1182,6 +1245,45 @@ export default class PokemonStatusImageReader {
       : null;
     const primaryLineList = flattenLines(rawResult.data.blocks);
     const binaryLineList = flattenLines(binaryResult.data.blocks);
+    const sectionTextList: string[] = [];
+    for (const region of findColoredSubSkillRegions(sourceCanvas)) {
+      const inset = Math.round(region.height * 0.15);
+      const cropHeight = region.height - inset * 2;
+      const padding = 20;
+      const section = createCanvas(region.width * 2 + padding * 2, cropHeight * 2 + padding * 2);
+      const context = section.getContext('2d')!;
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, section.width, section.height);
+      context.drawImage(textCanvas, region.x, region.y + inset, region.width, cropHeight,
+        padding, padding, region.width * 2, cropHeight * 2);
+      const result = await worker.recognize(section, {
+        tessedit_pageseg_mode: Tesseract.PSM.SINGLE_LINE,
+      }, { text: true, blocks: true });
+      sectionTextList.push(result.data.text);
+      binaryLineList.push(...flattenLines(result.data.blocks).map(line => ({
+        ...line,
+        x0: (line.x0 - padding) / 2 + region.x,
+        x1: (line.x1 - padding) / 2 + region.x,
+        y0: (line.y0 - padding) / 2 + region.y + inset,
+        y1: (line.y1 - padding) / 2 + region.y + inset,
+      })));
+    }
+    // 縦長のAndroid画像では全体のレイアウト認識が下半分の文字を落とす場合がある。
+    // 重なりを持つ小領域でも認識し、座標を元画像へ戻して同じ1枚の結果として扱う。
+    for (let top = 0; top < textCanvas.height; top += 700) {
+      const section = createCanvas(textCanvas.width, Math.min(900, textCanvas.height - top));
+      section.getContext('2d')!.drawImage(
+        textCanvas, 0, top, section.width, section.height,
+        0, 0, section.width, section.height,
+      );
+      const sectionResult = await worker.recognize(section, {}, { text: true, blocks: true });
+      sectionTextList.push(sectionResult.data.text);
+      binaryLineList.push(...flattenLines(sectionResult.data.blocks).map(line => ({
+        ...line,
+        y0: line.y0 + top,
+        y1: line.y1 + top,
+      })));
+    }
     setSubSkillRarity(primaryLineList, sourceCanvas);
     setSubSkillRarity(binaryLineList, sourceCanvas);
     const outlinedLineList = flattenLines(outlinedRegionResult?.data.blocks ?? null);
@@ -1209,10 +1311,18 @@ export default class PokemonStatusImageReader {
       ...binaryLineList,
       ...outlinedLineList,
     ];
-    const rawText = `${rawResult.data.text}\n${binaryResult.data.text}\n${outlinedRegionResult?.data.text ?? ''}`;
+    const subSkillLineList = lineList.flatMap(splitSubSkillLine);
+    // 横並びの2枠を結合した行の背景色を共有すると、右の白枠Sまで左の青枠Mへ誤補正してしまう。
+    setSubSkillRarity(subSkillLineList, sourceCanvas);
+    const rawText = [
+      rawResult.data.text,
+      binaryResult.data.text,
+      outlinedRegionResult?.data.text ?? '',
+      ...sectionTextList,
+    ].join('\n');
 
     // 抽出画像も元画像の座標を維持しているため、レベルやサブスキルの位置判定へ利用できる。
-    return parseData(rawText, lineList, foodList, primaryLineList, lineList);
+    return parseData(rawText, lineList, foodList, primaryLineList, lineList, subSkillLineList);
   }
 
   async terminate() {

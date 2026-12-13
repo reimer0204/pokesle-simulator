@@ -779,7 +779,8 @@ function onAssistKeydown(event) {
 }
 
 const candyInfo = computed(() => {
-  const result = Exp.calcRequireInfo(pokemon, pokemon.nature, config);
+  const nature = Nature.map[pokemon.nature] ?? Nature.map['まじめ'];
+  const result = Exp.calcRequireInfo(pokemon, nature, config);
   return {
     data: [
       { name: '通常時', num: result.normalCandyNum, exp: result.normalCandyShard },

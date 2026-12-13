@@ -15,7 +15,15 @@ function setup(failInitialization = false) {
   const script = compileScript(descriptor, { id: 'test' }).content;
   const app = { inert: false };
   const emitted = [];
-  const state = { launches: 0, stops: 0, focused: false, process: null, saved: true };
+  const state = {
+    launches: 0,
+    stops: 0,
+    focused: false,
+    process: null,
+    saved: true,
+    capture: null,
+    revoked: [],
+  };
   let finish;
   let signalStarted;
   const started = new Promise((resolve) => {
@@ -32,13 +40,18 @@ function setup(failInitialization = false) {
       nextTick: async () => {},
       onBeforeUnmount() {},
       document: { getElementById: () => app },
+      URL: {
+        createObjectURL: () => `blob:test-${state.revoked.length}`,
+        revokeObjectURL: (url) => state.revoked.push(url),
+      },
       require(name) {
         if (name.endsWith('/android-pokemon-reader'))
           return {
             default: class {
-              read(process) {
+              read(process, onStatus, onScreenshot) {
                 state.launches++;
                 state.process = process;
+                state.capture = onScreenshot;
                 signalStarted();
                 return new Promise((resolve) => {
                   finish = resolve;
@@ -87,6 +100,11 @@ test('設定を開いただけでは起動せず、実行中は操作をロッ�
   await api.started;
   assert.equal(api.app.inert, true);
   assert.equal(api.state.focused, true);
+  api.state.capture(new Blob());
+  assert.equal(api.component.imageUrl.value, 'blob:test-0');
+  assert.equal(api.component.registered.value, 0);
+  api.state.capture(new Blob());
+  assert.deepEqual(api.state.revoked, ['blob:test-0']);
   api.component.close();
   assert.equal(api.emitted.length, 0);
   await api.state.process({ pokemonName: 'ピカチュウ' });

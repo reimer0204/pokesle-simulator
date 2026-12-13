@@ -1,4 +1,5 @@
 import SortableTable from '../components/sortable-table.vue';
+import { createDefaultBoxDisplayPresets } from '@/models/pokemon-box/box-display-presets';
 import Berry from './berry.ts';
 import { Food, Cooking } from './food_and_cooking.ts';
 import Pokemon from './pokemon.ts';
@@ -66,6 +67,7 @@ const defaultConfig = {
   genkiSimulationDiffMax: null,
 
   pokemonList: {
+    displayPresets: createDefaultBoxDisplayPresets(),
     memo: false,
     selectDetail: false,
     selectEnergy: false,

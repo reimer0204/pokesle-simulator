@@ -16,6 +16,18 @@ export function isPokemonScreenshotComplete(result: Partial<PokemonStatusImageRe
   );
 }
 
+export function missingPokemonScreenshotFields(result: Partial<PokemonStatusImageResult>) {
+  const missing: string[] = [];
+  if (!result.pokemonName) missing.push('ポケモン名');
+  if (!result.lv) missing.push('レベル');
+  if (!result.mainSkillLv) missing.push('メインスキルLv');
+  if (!result.nature) missing.push('せいかく');
+  if (result.foodList?.length !== 3 || !result.foodList.every(Boolean)) missing.push('食材3枠');
+  if (result.subSkillList?.length !== 5 || !result.subSkillList.every(Boolean))
+    missing.push('サブスキル5枠');
+  return missing;
+}
+
 export function pokemonScreenshotKey(result: PokemonStatusImageResult) {
   // OCRの全文・進捗などは比較せず、認識済みの個体ステータスを比較する。
   return JSON.stringify([
@@ -43,18 +55,20 @@ export default class AndroidPokemonReader {
   async read(
     onResult: (result: PokemonStatusImageResult) => Promise<void> | void,
     onStatus: (status: string) => void,
+    onScreenshot?: (image: Blob) => void,
   ) {
     const session = crypto.randomUUID();
     const port = 23720;
     window.location.href = `pokesle-adb-screenshot://capture?mode=pokemon-quote&port=${port}&session=${session}`;
     const deadline = Date.now() + 60_000;
     let previousKey: string | null = null;
+    let failedAttempts = 0;
     return new Promise<void>((resolve, reject) => {
       this.#finish = resolve;
       const fail = (error: unknown) => {
         this.#finish = null;
-        this.stop();
         reject(error instanceof Error ? error : new Error('Android端末からの取得に失敗しました。'));
+        this.stop();
       };
       const connect = () => {
         if (this.#stopped) {
@@ -92,6 +106,8 @@ export default class AndroidPokemonReader {
           }
         };
         socket.onmessage = async (event) => {
+          if (this.#timer) clearTimeout(this.#timer);
+          this.#timer = null;
           try {
             if (typeof event.data === 'string') {
               const error = JSON.parse(event.data);
@@ -102,6 +118,8 @@ export default class AndroidPokemonReader {
                 onStatus(`ADBエラー: ${error.message}（接続を確認してください。再試行します）`);
               }
             } else {
+              if (this.#stopped) return;
+              onScreenshot?.(event.data);
               onStatus(
                 'スクリーンショットを解析しています。スマホの画面はそのままにしてください。',
               );
@@ -110,6 +128,11 @@ export default class AndroidPokemonReader {
                 incoming = await this.#reader.read(event.data);
               } catch (error) {
                 if (this.#stopped) return;
+                if (++failedAttempts >= 3) {
+                  throw new Error(
+                    `画像の解析に3回失敗しました。取得画像を確認してください。${error instanceof Error ? error.message : ''}`,
+                  );
+                }
                 onStatus(
                   `画像を読み取れませんでした。ステータス画面を表示してください。${error instanceof Error ? error.message : ''}`,
                 );
@@ -120,6 +143,7 @@ export default class AndroidPokemonReader {
               }
               if (this.#stopped) return;
               if (isPokemonScreenshotComplete(incoming)) {
+                failedAttempts = 0;
                 const key = pokemonScreenshotKey(incoming);
                 if (key === previousKey) {
                   onStatus('前回と同じステータスのため、最後のポケモンとして終了しました。');
@@ -134,9 +158,13 @@ export default class AndroidPokemonReader {
                 socket.send('next');
                 return;
               }
-              onStatus(
-                '読み取れていない項目があります。ステータス画面を表示したままお待ちください。再取得します。',
-              );
+              const missing = missingPokemonScreenshotFields(incoming).join('、');
+              if (++failedAttempts >= 3) {
+                throw new Error(
+                  `読み取れない項目: ${missing}。取得画像に各項目が映っていることを確認して、もう一度開始してください。`,
+                );
+              }
+              onStatus(`読み取れない項目: ${missing}。再取得します（${failedAttempts}/3）。`);
             }
             if (!this.#stopped)
               this.#timer = setTimeout(() => {

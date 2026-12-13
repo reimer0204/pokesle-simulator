@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import PokemonStatusImageReader, { type PokemonStatusImageResult } from '@/models/ocr/pokemon-status-image-reader';
+import AndroidPokemonReader from '@/models/ocr/android-pokemon-reader';
+import FormButton from '@/components/form/form-button.vue';
 
-const sampleImageList = Object.entries(import.meta.glob('../../test/ocr/*.{png,jpg,jpeg,webp}', {
+const sampleImageList = Object.entries(import.meta.glob('../../test/ocr/pokemon/*.{png,jpg,jpeg,webp}', {
   eager: true,
   import: 'default',
   query: '?url',
@@ -21,6 +23,44 @@ const status = ref('');
 const error = ref<string | null>(null);
 const batchCsv = ref('');
 const batchCompleted = ref(0);
+const androidRunning = ref(false);
+const androidCompleted = ref(0);
+const androidStatus = ref('');
+let androidReader: AndroidPokemonReader | null = null;
+
+async function analyzeAndroidPokemon() {
+  if (loading.value) return;
+  loading.value = true;
+  androidRunning.value = true;
+  androidCompleted.value = 0;
+  androidStatus.value = '';
+  androidReader = new AndroidPokemonReader();
+  try {
+    await androidReader.read(
+      nextResult => {
+        result.value = nextResult;
+        androidCompleted.value++;
+      },
+      message => androidStatus.value = message,
+      image => {
+        if (previewUrl.value?.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value);
+        previewUrl.value = URL.createObjectURL(image);
+      },
+    );
+  } catch (exception) {
+    androidStatus.value = exception instanceof Error ? exception.message : String(exception);
+  } finally {
+    androidReader.stop();
+    androidReader = null;
+    androidRunning.value = false;
+    loading.value = false;
+  }
+}
+
+function stopAndroidAnalysis() {
+  androidStatus.value = '連続読取を中断しました。';
+  androidReader?.stop();
+}
 
 function escapeCsv(value: unknown) {
   return `"${String(value ?? '').replaceAll('"', '""')}"`;
@@ -145,6 +185,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  androidReader?.stop();
   if (previewUrl.value?.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value);
   document.removeEventListener('paste', onPaste);
   reader.terminate();
@@ -154,6 +195,15 @@ onBeforeUnmount(() => {
 <template>
   <div class="ocr-test">
     <h2>ポケモン詳細画像 読み取りテスト</h2>
+
+    <div class="input-area">
+      <FormButton class="execute" :disabled="loading" @click="analyzeAndroidPokemon">
+        Android端末から連続読取（保存なし）
+      </FormButton>
+      <FormButton v-if="androidRunning" class="important" @click="stopAndroidAnalysis">中断</FormButton>
+      <span>通常の一括登録と同じ取得・解析・スワイプ・終了判定を実行し、ボックスには保存しません。</span>
+    </div>
+    <p v-if="androidStatus" role="status">{{ androidStatus }}（読取完了 {{ androidCompleted }}匹）</p>
 
     <div class="input-area">
       <input type="file" accept="image/*" :disabled="loading" @change="onFileChange">
@@ -181,7 +231,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div v-if="loading" class="progress-area">
+    <div v-if="loading && !androidRunning" class="progress-area">
       <progress :value="progress" max="1"></progress>
       <span>{{ status }} {{ Math.round(progress * 100) }}%</span>
     </div>

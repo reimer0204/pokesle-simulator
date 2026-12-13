@@ -21,6 +21,10 @@ function loadModule(path, imports = {}, globals = {}) {
 }
 
 const sync = loadModule('../src/models/config-sync.ts');
+const columnSettings = loadModule('../src/models/pokemon-box/box-column-settings.ts');
+const presets = loadModule('../src/models/pokemon-box/box-display-presets.ts', {
+  './box-column-settings': columnSettings,
+});
 const mergeObject = loadModule('../src/models/utils/merge-object.js').default;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -41,7 +45,12 @@ function defaultSettings() {
       gs: { url: '', sheet: 'シート1', autoExport: true, syncConfig: true },
       tsv: { name: 1 },
     },
-    pokemonList: { pageUnit: 50, memo: false, cleaning: { shinyLock: true, mintCalculation: 0 } },
+    pokemonList: {
+      displayPresets: presets.createDefaultBoxDisplayPresets(),
+      pageUnit: 50,
+      memo: false,
+      cleaning: { shinyLock: true, mintCalculation: 0 },
+    },
     sortableTable: { test: { sort: [] } },
     pokemonEdit: { selectDisplayMode: 'graph' },
     simulation: { fixSkillSeed: 0, cookingSettings: { カレー: { lv: 1 } } },
@@ -63,6 +72,10 @@ function configModule() {
     '../src/models/config.ts',
     {
       vue: { reactive: (value) => value, watchEffect() {} },
+      './pokemon-box/box-display-presets': loadModule(
+        '../src/models/pokemon-box/box-display-presets.ts',
+        { './box-column-settings': columnSettings },
+      ),
       '../data/default-config': { default: defaultSettings() },
       './utils/merge-object': { default: mergeObject },
       './config-sync': sync,
@@ -342,4 +355,15 @@ test('設定変更を遅延送信し、同期無効・自動送信無効・取�
   box.importingSpreadsheet = true;
   watchers[0].callback();
   assert.equal(timers.length, 1);
+});
+
+test('表示プリセット一覧・選択IDは同期で送信も上書きもせず、端末の保存値を保持する', () => {
+  const { default: config, prepareSyncedConfig } = configModule();
+  presets.addBoxDisplayPreset(config.pokemonList.displayPresets, '端末用');
+  const local = plain(config.pokemonList.displayPresets);
+  const remote = defaultSettings();
+  remote.pokemonList.displayPresets.selectedId = 'candyBoost';
+  assert.equal(sync.getSyncConfig(config).pokemonList.displayPresets, undefined);
+  const imported = prepareSyncedConfig(remote);
+  assert.deepEqual(plain(imported.pokemonList.displayPresets), local);
 });

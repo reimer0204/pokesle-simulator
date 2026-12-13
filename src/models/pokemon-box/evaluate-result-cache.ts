@@ -200,7 +200,7 @@ export async function callWithEvaluateCache(
           input: snapshot(pokemonList),
           pureMint: !!config.pureMint,
           pureMintNature: config.pureMint ? (config.pureMintNature ?? 'まじめ') : null,
-          checkListEnabled: !!(config.cleaning || config.simulation.fix),
+          checkListEnabled: !!((config.checkListEnabled ?? config.cleaning) || config.simulation.fix),
           checklist: config.summary?.checklist,
           selectEvaluate: config.selectEvaluate,
           sleepTime: config.sleepTime,

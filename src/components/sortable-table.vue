@@ -13,6 +13,7 @@ const props = defineProps({
   columnList: { type: Array, default: () => [] },
   fixColumn: { type: Number, default: 0 },
   setting: { type: Object, default: () => ({}) },
+  initialFilters: { type: Object, default: () => ({}) },
   pager: { type: Number, default: null },
   scroll: { type: Boolean, default: false },
   disabledColumn: { type: Function, default: null },
@@ -21,7 +22,7 @@ const props = defineProps({
   sortColor: { type: Boolean, default: true },
 })
 const emits = defineEmits(['clickRow', 'update:setting', 'update:filters'])
-const filters = reactive({});
+const filters = reactive({ ...props.initialFilters });
 
 // セルごとにIntl.NumberFormatを作らず、同じ小数桁数の列で再利用する。
 const numberFormatterMap = new Map();
@@ -65,6 +66,12 @@ const pageLinkList = computed(() => {
 const sortInfo = ref(props.setting?.sort ?? []);
 const editMode = ref(false);
 const hiddenColumn = reactive(new Set(props.setting?.hiddenColumn ?? []));
+
+// プリセット等から列の表示設定を切り替えた場合も、内部の非表示状態へ反映する。
+watch(() => props.setting?.hiddenColumn, (keys) => {
+  hiddenColumn.clear();
+  for (const key of keys ?? []) hiddenColumn.add(key);
+}, { deep: true });
 
 watch(() => props.columnList, () => {
   sortInfo.value = sortInfo.value.filter(sort => columnMap.value[sort.key] !== undefined);

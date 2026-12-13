@@ -95,6 +95,33 @@ test('数値表示の丸め・桁数・区切り・負のゼロを維持し、�
   table.unmount();
 });
 
+test('外部のプリセットで非表示列を切り替えてもソートとフィルタを保持する', async () => {
+  const table = mount('../src/components/sortable-table.vue', {
+    dataList: [
+      { lv: 30, name: 'A' },
+      { lv: 60, name: 'B' },
+    ],
+    columnList: [
+      { key: 'lv', type: Number, filter: { type: 'range', min: 1, max: 100 } },
+      { key: 'name', type: String },
+    ],
+    setting: { sort: [{ key: 'lv', direction: -1 }], hiddenColumn: ['name'] },
+  });
+  table.state.setFilter('lv', { min: 40, max: 100 });
+  table.props.setting = { sort: [{ key: 'lv', direction: -1 }], hiddenColumn: ['lv'] };
+  await Vue.nextTick();
+  assert.deepEqual(
+    Array.from(table.state.enableColumnList, (column) => column.key),
+    ['name'],
+  );
+  assert.equal(table.state.sortInfo[0].key, 'lv');
+  assert.equal(table.state.filteredDataList.length, 1);
+  table.props.setting.hiddenColumn.length = 0;
+  await Vue.nextTick();
+  assert.equal(table.state.enableColumnList.length, 2);
+  table.unmount();
+});
+
 test('範囲の両端・複数選択・convert・ソート・ページ数と0件を扱う', async () => {
   const table = mount('../src/components/sortable-table.vue', {
     dataList: [
@@ -185,4 +212,28 @@ test('複数選択は確定時にまとめて通知し、空の選択は解除�
   s.apply();
   assert.equal(updates[1], null);
   editor.unmount();
+});
+
+test('保存した列フィルタを初回表示から適用し、解除で初期値を書き換えない', () => {
+  const initialFilters = { lv: { min: 10, max: 60 }, berryName: ['オレン'] };
+  const table = mount('../src/components/sortable-table.vue', {
+    dataList: [
+      { lv: 9, berryName: 'オレン' },
+      { lv: 20, berryName: 'モモン' },
+      { lv: 40, berryName: 'オレン' },
+    ],
+    columnList: [
+      { key: 'lv', filter: { type: 'range' } },
+      { key: 'berryName', filter: { type: 'select' } },
+    ],
+    initialFilters,
+  });
+  assert.deepEqual(
+    Array.from(table.state.sortedDataList, (x) => x.$original.lv),
+    [40],
+  );
+  table.state.setFilter('berryName', null);
+  assert.equal(table.state.sortedDataList.length, 2);
+  assert.deepEqual(initialFilters.berryName, ['オレン']);
+  table.unmount();
 });

@@ -11,6 +11,7 @@ import ToggleArea from '../components/design/toggle-area.vue';
 import InputCheckbox from '../components/form/input-checkbox.vue';
 import InputNumber from '../components/form/input-number.vue';
 import InputRadio from '../components/form/input-radio.vue';
+import InputToggle from '../components/form/input-toggle.vue';
 import InputSlider from '../components/form/input-slider.vue';
 import InputTextarea from '../components/form/input-textarea.vue';
 import HelpButton from '../components/help/help-button.vue';
@@ -25,7 +26,13 @@ import AsyncWatcherArea from '../components/util/async-watcher-area.vue';
 import SubSkill from '../data/sub-skill';
 
 const checkbox = ref(true);
+const showAlert = ref(true);
 const selectedMode = ref('normal');
+const selectedView = ref('list');
+const viewOptions = [
+  { value: 'list', label: '一覧' },
+  { value: 'summary', label: 'サマリー' },
+];
 const number = ref(25);
 const nativeSelect = ref('standard');
 const demoWatcher = reactive({ executing: true, name: '処理中の表示例', progress: 0.65 });
@@ -47,6 +54,7 @@ const componentCatalog = [
     'カスタムチェックボックス（通常・無効・読み取り専用）',
   ],
   ['フォーム', 'form/input-radio.vue', 'InputRadio', 'カスタムラジオボタン'],
+  ['フォーム', 'form/input-toggle.vue', 'InputToggle', '複数の選択肢から1つを選ぶトグルボタン'],
   ['フォーム', 'form/input-number.vue', 'InputNumber', '数値・割合入力'],
   ['フォーム', 'form/input-slider.vue', 'InputSlider', '範囲を指定して調整するスライダー入力'],
   ['フォーム', 'form/input-text.vue', 'InputText', 'テキスト入力'],
@@ -55,7 +63,7 @@ const componentCatalog = [
   ['フォーム', 'form/input-file.vue', 'InputFile', 'ファイル入力'],
   ['フォーム', 'form/input-select.vue', 'InputSelect', '選択リスト'],
   ['フォーム', 'form/form-button.vue', 'FormButton', '標準・実行・重要・無効状態のボタン'],
-  ['通知', 'alert/base-alert.vue', 'BaseAlert', '情報通知'],
+  ['通知', 'alert/base-alert.vue', 'BaseAlert', '情報通知・閉じるボタン'],
   ['通知', 'alert/danger-alert.vue', 'DangerAlert', '注意・再計算通知'],
   [
     '設定',
@@ -98,6 +106,18 @@ const componentCatalog = [
     'result-summary-card.vue',
     'ResultSummaryCard',
     '種類ごとの結果と補助値をまとめるサマリーカード',
+  ],
+  [
+    'ポップアップ',
+    'box-display-presets-popup.vue',
+    'BoxDisplayPresetsPopup',
+    'ボックス表示プリセットの追加・並べ替え・削除・初期化',
+  ],
+  [
+    'ポップアップ',
+    'box-display-settings-popup.vue',
+    'BoxDisplaySettingsPopup',
+    '選択中のボックス表示プリセットの詳細設定',
   ],
   [
     'ポップアップ',
@@ -344,6 +364,37 @@ const tableColumns = [
           </div>
         </div>
         <div class="component-sample">
+          <code>form/input-toggle.vue · InputToggle</code>
+          <p class="source">
+            v-model と options（value・label・disabled）で単一選択。disabled で無効化、wrap
+            でボタンを分けて折り返します。選択中はExecuteの背景と白文字で表示します。
+          </p>
+          <div class="showcase-row">
+            <InputToggle
+              v-model="selectedView"
+              :options="viewOptions"
+              aria-label="表示切り替えの例"
+            />
+            <InputToggle
+              v-model="selectedView"
+              :options="viewOptions"
+              wrap
+              aria-label="独立したボタンで表示する例"
+            />
+            <InputToggle
+              v-model="selectedView"
+              :options="viewOptions"
+              disabled
+              aria-label="無効な表示切り替えの例"
+            />
+            <InputToggle
+              v-model="selectedView"
+              :options="[...viewOptions, { value: 'other', label: '選択不可', disabled: true }]"
+              aria-label="選択肢を無効にする例"
+            />
+          </div>
+        </div>
+        <div class="component-sample">
           <code>form/input-number.vue · InputNumber</code>
           <div class="showcase-row">
             <label class="inline-field">数値 <InputNumber v-model="number" class="w-60px" /></label
@@ -449,6 +500,10 @@ const tableColumns = [
       <div class="alerts">
         <div class="labeled-sample">
           <code>BaseAlert</code><BaseAlert>情報・補足の通知</BaseAlert>
+          <BaseAlert v-if="showAlert" closable @close="showAlert = false">
+            右端のボタンで閉じられる通知
+          </BaseAlert>
+          <FormButton v-else @click="showAlert = true">通知を再表示</FormButton>
         </div>
         <div class="labeled-sample">
           <code>DangerAlert</code><DangerAlert>再計算や注意を促す通知</DangerAlert>
@@ -591,7 +646,7 @@ const tableColumns = [
       <p class="source">
         対象:
         <code>src/components/</code>
-        配下の全42コンポーネント。上記の見本で確認できないドメイン依存コンポーネントも含め、役割と実装元を記録しています。
+        配下のコンポーネント。上記の見本で確認できないドメイン依存コンポーネントも含め、役割と実装元を記録しています。
       </p>
       <div class="catalog-scroll">
         <DesignTable class="catalog-table">

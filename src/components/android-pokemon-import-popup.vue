@@ -14,6 +14,7 @@ const status = ref('');
 const registered = ref(0);
 const skipped = ref(0);
 const currentPokemon = ref(null);
+const imageUrl = ref('');
 const abortButton = ref(null);
 let reader;
 let registration;
@@ -53,6 +54,10 @@ async function start() {
       (message) => {
         status.value = message;
       },
+      (image) => {
+        if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
+        imageUrl.value = URL.createObjectURL(image);
+      },
     );
   } catch (error) {
     if (!cancelled)
@@ -82,6 +87,7 @@ function close() {
 onBeforeUnmount(() => {
   abort();
   unlock();
+  if (imageUrl.value) URL.revokeObjectURL(imageUrl.value);
 });
 </script>
 
@@ -110,6 +116,12 @@ onBeforeUnmount(() => {
         スクリーンショットからの解析は精度が不十分な可能性があります。不安な場合は一括登録後に取り込み結果を確認するようにしてください。
       </p>
       <p v-if="status" role="status">{{ status }}</p>
+      <img
+        v-if="finished && imageUrl"
+        class="android-import-image"
+        :src="imageUrl"
+        alt="読み取り対象のスクリーンショット"
+      />
       <div v-if="finished">登録 {{ registered }}匹 ／ 対象外 {{ skipped }}匹</div>
       <FormButton v-if="!finished" class="execute" @click="start" :disabled="running"
         >まとめて登録を開始</FormButton
@@ -132,6 +144,12 @@ onBeforeUnmount(() => {
         <div role="status">{{ status }}</div>
         <div v-if="currentPokemon">{{ currentPokemon }}を判定しています</div>
         <div>登録 {{ registered }}匹 ／ 対象外 {{ skipped }}匹</div>
+        <img
+          v-if="imageUrl"
+          class="android-import-image"
+          :src="imageUrl"
+          alt="読み取り対象のスクリーンショット"
+        />
         <FormButton ref="abortButton" class="important" @click="abort">中断</FormButton>
       </div>
     </div>
@@ -155,11 +173,19 @@ onBeforeUnmount(() => {
 .android-import-progress {
   width: 560px;
   max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
   padding: 20px;
   border: 1px solid var(--color-line);
   border-radius: 12px;
   background: var(--color-surface);
   box-shadow: var(--shadow-control);
   overflow-wrap: anywhere;
+}
+.android-import-image {
+  display: block;
+  width: 100%;
+  max-height: 55dvh;
+  object-fit: contain;
 }
 </style>

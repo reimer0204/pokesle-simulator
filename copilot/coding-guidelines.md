@@ -37,6 +37,7 @@
 
 - UIを追加・変更する前に `src/pages/design-system.vue` を確認し、目的に合うデザインシステム部品を優先して使用します。該当部品がない場合のみ、既存画面に調和するUIを実装します。
 - 新しいUIを独自実装する前に、`DesignTable`、`SortableTable`、`SettingList`、`TabList`、`InputText`、`InputNumber`、`InputPassword`、`InputFile`、`InputSelect`、`InputRadio`、`InputCheckbox`、`FormButton`、`ToggleArea` など既存部品を再利用します。
+- 複数の選択肢から1つを選ぶトグルボタンには `InputToggle` を使用します。`v-model` と `options`（`value`・`label`・任意の `disabled`）を渡し、グループの用途を `aria-label` 等で指定します。選択肢が増減するプリセット等では `wrap` を指定し、ボタンを独立させて折り返します。`InputToggle` の選択状態はExecuteの背景と白文字で示します。
 - クリックでポップアップを開いて選択値を決めるUIは、右側に矢印を表示する `SettingButton` をトリガーとして使用します。選択ポップアップを `Popup.show(...)` で開く場合も、`SettingButton` の `@click` から起動します。
 - 表ヘッダーの列フィルタは省スペースのため例外とし、ソート操作と同じ大きさのアイコンだけを表示する `FormButton` を使います。枠・通常時の背景・下向き矢印・ボタン余白は付けません。
 - 設定画面内のカテゴリ、個別ルール、入力項目の見出しには、役割に応じて `SettingSectionTitle` の `category`、`item`、`field` を使用します。
@@ -46,10 +47,12 @@
 - `InputText`、`InputNumber`、`InputSelect` の編集値は原則として `v-model` で渡します。空欄時の `null` や `0` への変換など個別の正規化が必要な場合は、`model-value` と `@update:model-value` を対にして扱います。
 - 一覧は `SortableTable` の `columnList` と名前付きスロットを使い、ソート・固定列・数値表示の挙動を統一します。
 - `SortableTable` の列定義で `sortDescendingFirst: true` を指定すると、ソート操作は降順→昇順→未設定になります。省略時は昇順→降順→未設定です。Shiftによる複数列ソートでも同じ順序を使い、保存済みのソート方向はそのまま復元します。
+- `SortableTable` の `setting.hiddenColumn` は外部の表示設定・プリセットで切り替えた場合も内部へ反映します。画面側で表示設定を管理する場合は同じモデルへ集約し、ヘッダー編集との二重管理を避けます。
 - `SortableTable` の標準数値表示は、小数桁数ごとに `Intl.NumberFormat` を表内で再利用し、セルごとのフォーマッター生成を避けます。既存の `toFixed` → `Number` による丸め順序と表示桁数は維持します。
-- 列フィルタは `SortableTable` の列定義に `filter: { type: 'range', min, max, step? }` または `filter: { type: 'select', options: [{ value, label?, ... }] }` を指定します。`convert` 後の列値を対象に、範囲は両端を含み、列間はAND・選択肢間はORでソート・ページ送りの前に絞り込みます。選択肢の表示は `filter.<templateまたはkey>` スロット（`option`、`column`）で注入できます。編集中は反映せず決定で確定し、クリアで即時解除します。条件は表内の一時状態で、`update:filters` は確定・解除時の通知、セルスロットの `isFiltered` は並替操作等の表示制御に使用します。
+- 列フィルタは `SortableTable` の列定義に `filter: { type: 'range', min, max, step? }` または `filter: { type: 'select', options: [{ value, label?, ... }] }` を指定します。`convert` 後の列値を対象に、範囲は両端を含み、列間はAND・選択肢間はORでソート・ページ送りの前に絞り込みます。選択肢の表示は `filter.<templateまたはkey>` スロット（`option`、`column`）で注入できます。編集中は反映せず決定で確定し、クリアで即時解除します。条件は通常は表内の一時状態とし、保存する画面では `update:filters` で確定・解除後の条件を保存し、表の生成時に `initialFilters` で復元する。セルスロットの `isFiltered` は並替操作等の表示制御に使用します。
 - ポップアップは原則として `Popup.show(Component, props)` を使い、結果が必要なら返されるPromiseを `await` します。
 - UI文言とドメインコメントは、既存画面に合わせて日本語を基本とします。
+- 閉じる操作のある情報通知には `BaseAlert` の `closable` を指定し、親が `@close` で表示状態を更新します。条件の解除など操作に意味がある場合は `close-label` で明示します。
 - コンポーネント固有のスタイルは `<style lang="scss" scoped>` に置きます。
 - 汎用UIアイコンには `@mdi/js` の必要なパスだけを名前付きimportし、SVGの `viewBox="0 0 24 24"` と `currentColor` で表示します。アイコンだけの操作には、用途が分かる読み上げ用テキストやツールチップを付けます。
 - レイアウトや余白は `src/bootstrap.scss` のflex、幅、高さ、margin、padding、gap等のユーティリティを優先し、再利用できない見た目だけをscoped SCSSへ追加します。
@@ -137,6 +140,11 @@
 - 読み取り対象の表示要素に位置関係がある場合は、OCR文字列だけでなくバウンディングボックスも使い、期待される相対位置にある値だけを対応付けます。
 - 食材バッグでは、食材名を先にマスターデータへ照合し、その直上かつアイコン右下に相当する範囲の `x<数字>` だけを個数として採用します。
 - TesseractのWorker・Core・日本語学習データは `public/ocr/` の同梱ファイルを使い、スクリーンショットを外部サービスへ送信しません。
+- 同じTesseract Workerへの認識要求は順番に実行します。縦長のステータス画像は重なりのある領域でも認識し、元画像の座標へ戻して同じ1枚の結果として照合します。
+- 横並びのサブスキルが1行に結合された場合は、文字領域へ分割してから各枠の背景色を判定します。別の枠のレアリティでS/M/Lを補正しません。
+- 金・青色のサブスキル枠は横長の背景領域を検出し、枠の内側を拡大して1行OCRでも認識します。全文OCRで落ちた文字を補う場合も、結果の座標は元画像へ戻します。
+- ポケモン名のOCR照合では、マスターの姿・衣装等の括弧書きを除いたゲーム内表示名も比較します。同じ表示名の姿は名前だけで確定せず、食材・スキル・能力値による候補の点差を確認します。
+- Lvとポケモン名が別のOCR行に分かれた場合は、Lvの右隣で高さが一致する文字だけを名前として対応付けます。別の高さの文字を名前へ流用しません。
 
 ## 11. この文書の扱い
 

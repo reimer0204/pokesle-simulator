@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { mdiDrag } from '@mdi/js';
+import { useBoxRowDrag } from '@/models/pokemon-box/use-box-row-drag';
 import EditPokemonPopup from '../components/pokemon-edit-popup.vue';
 import GoogleSpreadsheetPopup from '../components/google-spreadsheet-popup.vue';
 import PokemonBoxTsvPopup from '../components/pokemon-box-tsv-popup.vue';
@@ -17,15 +19,30 @@ import { useConfigDraft } from '../models/config-draft';
 import EvaluateTable from '../models/simulation/evaluate-table.ts';
 import MultiWorker from '../models/multi-worker.js';
 import PokemonBox from '../models/pokemon-box/pokemon-box.js';
+import { BoxSimulationQueue, type BoxWorker } from '../models/pokemon-box/box-simulation-queue';
 import Popup from '../models/popup/popup.ts';
 import PokemonListSimulator from '../models/pokemon-box/pokemon-box-worker?worker';
 import EvaluateResult from '@/components/page-assist/index/evaluate-result.vue';
 import SettingList from '@/components/util/setting-list.vue';
-import type { SimulatedPokemon } from '@/type.ts';
+import type { PokemonBoxType, SimulatedPokemon } from '@/type.ts';
 import SubSkill from '@/data/sub-skill.ts';
 import InputCheckbox from '@/components/form/input-checkbox.vue';
+import InputToggle from '@/components/form/input-toggle.vue';
 import StarIcon from '@/components/icon/star-icon.vue';
 import ResultSummaryCard from '@/components/result-summary-card.vue';
+import BoxDisplaySettingsPopup from '@/components/box-display-settings-popup.vue';
+import BoxDisplayPresetsPopup from '@/components/box-display-presets-popup.vue';
+import { useBoxDisplayPresets } from '@/models/pokemon-box/use-box-display-presets';
+import {
+  countFixedBoxColumns,
+  hasCandyColumns,
+  isBoxColumnVisible,
+  orderBoxColumns,
+} from '@/models/pokemon-box/box-column-settings';
+import {
+  getMintImprovedBoxIndexSet,
+  filterMintPokemonList,
+} from '@/models/pokemon-box/mint-display-filter';
 
 const {
   config: displayConfig,
@@ -42,88 +59,113 @@ type BoxSimulatedPokemon = SimulatedPokemon & {
   bestNormalCandyShard?: number | null;
 };
 const simulatedPokemonList = ref<BoxSimulatedPokemon[]>([]);
-const keyword = ref('');
 const asyncWatcher = AsyncWatcher.init();
-const mode = ref('normal');
-const isCleaningMode = computed(() => ['cleaning_detail', 'candyBoost'].includes(mode.value));
-const simulationConfig = computed(() =>
-  mode.value == 'candyBoost' ? { ...config.simulation, fix: false } : config.simulation,
+const {
+  state: displayPresets,
+  selected: selectedDisplayPreset,
+  settings: features,
+} = useBoxDisplayPresets(config);
+const presetOptions = computed(() =>
+  displayPresets.value.list.map(({ id, name }) => ({ value: id, label: name })),
 );
-const mobileLayoutQuery = window.matchMedia(
-  '(max-width: 600px), (max-width: 900px) and (max-height: 500px)',
-);
-const isMobileLayout = ref(mobileLayoutQuery.matches);
-function updateMobileLayout(event: MediaQueryListEvent) {
-  isMobileLayout.value = event.matches;
+function showDisplayPresets() {
+  Popup.show(BoxDisplayPresetsPopup, { state: displayPresets.value });
 }
-mobileLayoutQuery.addEventListener('change', updateMobileLayout);
-const fixColumn = computed(() => {
-  if (isMobileLayout.value && isCleaningMode.value) return 1;
-  return config.pokemonList.fixScore ? 10 : 4;
+function showDisplaySettings() {
+  Popup.show(BoxDisplaySettingsPopup, {
+    settings: features.value,
+    name: selectedDisplayPreset.value.name,
+    columns: availableColumnList.value,
+  });
+}
+const mintCalculation = computed(() =>
+  features.value.mintComparison && features.value.mintCalculation !== 4
+    ? features.value.mintCalculation
+    : 0,
+);
+const pureMint = computed(
+  () => features.value.mintComparison && features.value.mintCalculation === 4,
+);
+const simulationConfig = computed(() =>
+  features.value.disableGrowth ? { ...config.simulation, fix: false } : config.simulation,
+);
+const candyColumnsVisible = computed(() => hasCandyColumns(features.value.columns));
+const fixColumn = computed(() => countFixedBoxColumns(columnList.value, features.value.columns));
+const boxTable = computed(() => features.value.table);
+// 同じIDの初期プリセットにリセットした場合も、表の作業中の条件やページを持ち越さない。
+const presetTableKey = computed(() => Symbol(selectedDisplayPreset.value.id));
+const tableSetting = computed({
+  get: () => ({
+    sort: boxTable.value.sort,
+    hiddenColumn: columnList.value
+      .filter((column) => !isBoxColumnVisible(features.value.columns, column.key))
+      .map((column) => column.key),
+  }),
+  set: (value) => {
+    boxTable.value.sort = value.sort;
+    const hidden = new Set(value.hiddenColumn);
+    for (const column of columnList.value) {
+      const visible = !hidden.has(column.key);
+      if (column.key !== 'edit' && isBoxColumnVisible(features.value.columns, column.key) !== visible)
+        features.value.columns.visibility[column.key] = visible;
+    }
+  },
 });
-const cleaningDetailTab = ref(0);
+const boxView = ref<'list' | 'summary'>('list');
 
-let multiWorker = new MultiWorker(PokemonListSimulator);
+const simulationQueue = new BoxSimulationQueue(
+  () => new MultiWorker(PokemonListSimulator),
+  simulatePokemonList,
+);
 onBeforeUnmount(() => {
-  mobileLayoutQuery.removeEventListener('change', updateMobileLayout);
-  multiWorker.close();
+  simulationQueue.close();
 });
 
-let simulatingCount = 0;
-let simulatingPromise: Promise<SimulatedPokemon[]>;
-async function createPokemonList(setConfig = false) {
-  if (simulatingCount > 1) return;
+function createPokemonList(setConfig = false) {
+  simulationQueue.request(setConfig);
+}
 
-  simulatingCount++;
-  try {
-    await simulatingPromise;
-  } finally {
-  }
-
-  try {
-    simulatingPromise = asyncWatcher.run(async (progressCounter) => {
-      const startedAt = performance.now();
-      const cleaning = isCleaningMode.value;
-      const pokemonList = PokemonBox.list.flatMap((box) => [
-        box,
-        ...(cleaning &&
-        config.pokemonList.cleaning.mintCalculation > 0 &&
-        Nature.map[box.nature]?.good != null
-          ? [{ ...box, nature: 'まじめ', useMint: true }]
-          : []),
-      ]);
-      simulatedPokemonList.value = await PokemonBox.simulation(
-        pokemonList,
-        multiWorker,
-        EvaluateTable.source(config),
-        {
-          ...config,
-          simulation: simulationConfig.value,
-          cleaning,
-          pureMint: mode.value == 'pureMint',
-        },
-        progressCounter,
-        setConfig,
-        true,
-        { useEvaluateCache: true },
-      );
-      processSimulatedPokemonList();
-      await nextTick();
-      console.info(
-        `ボックス一覧の取得開始から計算結果の反映まで: ${(performance.now() - startedAt).toFixed(1)} ms`,
-      );
-    });
-  } finally {
-    simulatingCount--;
-  }
+async function simulatePokemonList(multiWorker: BoxWorker, setConfig: boolean) {
+  await asyncWatcher.run(async (progressCounter: unknown) => {
+    const startedAt = performance.now();
+    const cleaning = features.value.disableEvolution;
+    const pokemonList = PokemonBox.list.flatMap((box: PokemonBoxType) => [
+      box,
+      ...(mintCalculation.value > 0 && Nature.map[box.nature]?.good != null
+        ? [{ ...box, nature: 'まじめ', useMint: true }]
+        : []),
+    ]);
+    const result = await PokemonBox.simulation(
+      pokemonList,
+      multiWorker,
+      EvaluateTable.source(config),
+      {
+        ...config,
+        simulation: simulationConfig.value,
+        cleaning,
+        pureMint: pureMint.value,
+        // サマリーは全モード共通なので、整理備考の表示にかかわらず判定する。
+        checkListEnabled: true,
+      },
+      progressCounter,
+      setConfig,
+      true,
+      { useEvaluateCache: true },
+    );
+    if (!simulationQueue.canApplyResult) return;
+    simulatedPokemonList.value = result;
+    processSimulatedPokemonList();
+    await nextTick();
+    console.info(
+      `ボックス一覧の取得開始から計算結果の反映まで: ${(performance.now() - startedAt).toFixed(1)} ms`,
+    );
+  });
 }
 
 const isShowPokemonList = computed(() => {
-  return mode.value != 'cleaning_detail' || cleaningDetailTab.value == 1;
+  return boxView.value == 'list';
 });
 
-const cleaningDetailPokemon: Ref<string | null> = ref(null);
-const cleaningDetailSeed: Ref<string | null> = ref(null);
 const cleaningDetailSummaryList = computed(() => {
   const lastPokemonList = Pokemon.list.filter((x) => x.isLast);
   const sortedLastPokemonList = lastPokemonList.toSorted((a, b) => {
@@ -153,6 +195,8 @@ const cleaningDetailSummaryList = computed(() => {
     ]),
   );
   const originalChecklistHitMap = new Map<number, boolean>();
+  const countedBoxIndexSet = new Set<number>();
+  const countedSummaryBoxIndexMap = new Map<string, Set<number>>();
 
   for (const simulatedPokemon of simulatedPokemonList.value) {
     if (simulatedPokemon.box?.useMint) continue;
@@ -169,6 +213,7 @@ const cleaningDetailSummaryList = computed(() => {
   // 最終進化ポケモンごとにボックス全体を走査せず、シミュレーション結果を1回だけ集計する。
   for (const simulatedPokemon of simulatedPokemonList.value) {
     const boxIndex = simulatedPokemon.box?.index;
+    if (boxIndex == null) continue;
 
     if (simulatedPokemon.box?.useMint) {
       if (
@@ -178,11 +223,13 @@ const cleaningDetailSummaryList = computed(() => {
       ) {
         allSummary.mintCandidateBoxIndexSet.add(boxIndex);
       }
-    } else {
+    } else if (!countedBoxIndexSet.has(boxIndex)) {
+      // 進化仮定などで複数行になっても、元個体は一度だけ数える。
+      countedBoxIndexSet.add(boxIndex);
       allSummary.num++;
-      allSummary.checklistHitNum += Number(!!simulatedPokemon.hitCheckList?.length);
+      allSummary.checklistHitNum += Number(originalChecklistHitMap.get(boxIndex));
       if (
-        !simulatedPokemon.hitCheckList?.length &&
+        !originalChecklistHitMap.get(boxIndex) &&
         !(config.pokemonList.cleaning.shinyLock && simulatedPokemon.box?.shiny)
       ) {
         allSummary.cleaningCandidateNum++;
@@ -202,10 +249,14 @@ const cleaningDetailSummaryList = computed(() => {
           summary.mintCandidateBoxIndexSet.add(boxIndex);
         }
       } else {
+        const counted = countedSummaryBoxIndexMap.get(pokemonName) ?? new Set<number>();
+        if (counted.has(boxIndex)) continue;
+        counted.add(boxIndex);
+        countedSummaryBoxIndexMap.set(pokemonName, counted);
         summary.num++;
-        summary.checklistHitNum += Number(!!simulatedPokemon.hitCheckList?.length);
+        summary.checklistHitNum += Number(originalChecklistHitMap.get(boxIndex));
         if (
-          !simulatedPokemon.hitCheckList?.length &&
+          !originalChecklistHitMap.get(boxIndex) &&
           !(config.pokemonList.cleaning.shinyLock && simulatedPokemon.box?.shiny)
         ) {
           summary.cleaningCandidateNum++;
@@ -234,25 +285,25 @@ const cleaningDetailSummaryList = computed(() => {
   ];
 });
 
+const mintImprovedBoxIndexSet = computed(() =>
+  mintCalculation.value === 1 || mintCalculation.value === 3
+    ? getMintImprovedBoxIndexSet(simulatedPokemonList.value)
+    : new Set<number>(),
+);
 const filteredPokemonList = computed(() => {
-  const filterMintPokemonList = (pokemonList: BoxSimulatedPokemon[]) => {
-    return config.pokemonList.cleaning.mintCalculation == 1
-      ? pokemonList.filter((x) => !x.box?.useMint || !!x.hitCheckList?.length)
-      : pokemonList;
-  };
+  const filterMintList = (pokemonList: BoxSimulatedPokemon[]) =>
+    filterMintPokemonList(pokemonList, mintCalculation.value, mintImprovedBoxIndexSet.value);
 
   let pokemonList = simulatedPokemonList.value;
-  if (mode.value === 'cleaning_detail') {
-    if (cleaningDetailSeed.value != null) {
-      pokemonList = pokemonList.filter((x) => x.base.seed === cleaningDetailSeed.value);
-    } else if (cleaningDetailPokemon.value != null) {
-      pokemonList = pokemonList.filter((x) => x.afterList.includes(cleaningDetailPokemon.value!));
-    }
+  if (boxTable.value.seed != null) {
+    pokemonList = pokemonList.filter((x) => x.base.seed === boxTable.value.seed);
+  } else if (boxTable.value.pokemon != null) {
+    pokemonList = pokemonList.filter((x) => x.afterList.includes(boxTable.value.pokemon!));
   }
 
-  if (!keyword?.value.length) return filterMintPokemonList(pokemonList);
+  if (!boxTable.value.keyword.length) return filterMintList(pokemonList);
   // ORで分けた各グループ内をANDで評価し、ANDを優先する。
-  const keywordGroups = keyword.value
+  const keywordGroups = boxTable.value.keyword
     .split(/\|| OR /g)
     .map((keyword) =>
       keyword
@@ -261,8 +312,8 @@ const filteredPokemonList = computed(() => {
         .filter(Boolean),
     )
     .filter((keywords) => keywords.length > 0);
-  if (!keywordGroups.length) return filterMintPokemonList(pokemonList);
-  return filterMintPokemonList(
+  if (!keywordGroups.length) return filterMintList(pokemonList);
+  return filterMintList(
     pokemonList.filter((x) =>
       keywordGroups.some((keywords) => {
         let result = true;
@@ -303,12 +354,13 @@ const filteredPokemonList = computed(() => {
 });
 
 const isPokemonListFiltered = computed(() => {
-  if (mode.value == 'cleaning_detail') {
-    return cleaningDetailSeed.value != null || cleaningDetailPokemon.value != null;
-  }
-
-  return false;
+  return boxTable.value.seed != null || boxTable.value.pokemon != null;
 });
+
+function clearSummaryFilter() {
+  boxTable.value.seed = null;
+  boxTable.value.pokemon = null;
+}
 
 const candyBoostSummary = computed(() => {
   const seen = new Set<number>();
@@ -363,12 +415,14 @@ function processSimulatedPokemonList() {
 // 閉じる際の一括反映で、複数項目が変わっても再計算は1回にまとめる。
 watch(
   () => [
-    mode.value,
+    features.value.disableEvolution,
+    pureMint.value,
+    mintCalculation.value > 0,
     config.sleepTime,
     config.checkFreq,
     simulationConfig.value,
     config.teamSimulation.nightCapPikachu,
-    mode.value == 'candyBoost' ? null : config.candy,
+    simulationConfig.value.fix ? config.candy : null,
     config.version.evaluateTable,
     config.selectEvaluate,
     config.summary.checklist,
@@ -381,17 +435,13 @@ watch(
 watch(
   () => config.candy,
   () => {
-    // アメブではリソースだけを更新し、一覧のWorker計算と選択状態を維持する。
-    if (mode.value == 'candyBoost') processSimulatedPokemonList();
+    // 育成仮定が無効なら、アメ情報だけを更新して一覧の計算結果と選択状態を維持する。
+    if (!simulationConfig.value.fix) processSimulatedPokemonList();
   },
   { deep: true },
 );
-watch(
-  () => config.pokemonList.cleaning.mintCalculation,
-  () => createPokemonList(true),
-);
 
-const columnList = computed(() => {
+const availableColumnList = computed(() => {
   let result = [
     {
       key: 'edit',
@@ -401,7 +451,7 @@ const columnList = computed(() => {
     },
   ];
 
-  if (mode.value == 'cleaning_detail') {
+  {
     result.push({
       key: 'pokemonSeedNo',
       name: '種ポケ\n図鑑No',
@@ -422,7 +472,7 @@ const columnList = computed(() => {
     },
   );
 
-  if (isCleaningMode.value) {
+  {
     result.push({
       key: 'hitCheckList',
       name: '整理備考',
@@ -431,7 +481,7 @@ const columnList = computed(() => {
     });
   }
 
-  if (config.pokemonList.memo) {
+  {
     result.push({ key: 'memo', name: 'メモ', type: String, convert: (x) => x.box.memo ?? '' });
   }
 
@@ -447,22 +497,13 @@ const columnList = computed(() => {
     { key: 'score', name: 'スコア', type: Number, fixed: 1 },
   );
 
-  const evaluateList = [];
-  if (config.pokemonList.evaluateList >= 1) {
-    evaluateList.push({ key: 'energy', name: '' });
-  }
-
-  if (config.pokemonList.evaluateList == 2) {
-    evaluateList.push({ key: 'specialty', name: '得意' });
-  }
-
-  if (config.pokemonList.evaluateList == 3) {
-    evaluateList.push(
-      { key: 'berry', name: 'きのみ' },
-      { key: 'food', name: '食材' },
-      { key: 'skill', name: 'スキル' },
-    );
-  }
+  const evaluateList = [
+    { key: 'energy', name: '' },
+    { key: 'specialty', name: '得意' },
+    { key: 'berry', name: 'きのみ' },
+    { key: 'food', name: '食材' },
+    { key: 'skill', name: 'スキル' },
+  ];
 
   for (let { key, name } of evaluateList) {
     let lvList = Object.entries(config.selectEvaluate.levelList)
@@ -490,7 +531,7 @@ const columnList = computed(() => {
         convert: (x) => x.evaluateResult?.[lv]?.best?.[key].score,
       });
 
-      if (config.pokemonList.selectEnergy) {
+      {
         result.push({
           key: `${key}_value_${lv}`,
           name: `${name}${key == 'energy' ? 'エナジー' : '数量'}\n(${lv})`,
@@ -505,7 +546,7 @@ const columnList = computed(() => {
     }
   }
 
-  if (config.pokemonList.candy || mode.value == 'candyBoost') {
+  {
     result.push(
       { key: 'candy', name: '所持ｱﾒ', convert: (x) => config.candy.bag[x.base.candyName] },
       { key: 'training', name: '目標Lv', convert: (x) => x?.box.training },
@@ -521,7 +562,7 @@ const columnList = computed(() => {
     );
   }
 
-  if (config.pokemonList.baseInfo) {
+  {
     result.push(
       { key: 'no', name: '図鑑\nNo', convert: (x) => x.base.no },
       { key: 'afterList', name: '最終進化' },
@@ -542,13 +583,13 @@ const columnList = computed(() => {
     );
   }
 
-  if (config.pokemonList.foodInfo) {
+  {
     for (let food of Food.list) {
       result.push({ key: food.name, name: food.name, img: food.img, type: Number, fixed: 1 });
     }
   }
 
-  if (config.pokemonList.simulatedInfo) {
+  {
     result.push(
       { key: 'speed', name: 'おてつだい\n時間', type: Number },
       // { key: 'dayHelpRate', name: '日中おてつ\nだい倍率', type: Number, percent: true },
@@ -609,17 +650,32 @@ const columnList = computed(() => {
   }));
 });
 
+const columnList = computed(() =>
+  orderBoxColumns(availableColumnList.value, features.value.columns),
+);
+
 async function showEditPopup(pokemon) {
   if (pokemon.box.useMint) return;
-  await asyncWatcher.wait;
+  if (!(await simulationQueue.waitUntilIdle())) return;
   if (await Popup.show(EditPokemonPopup, { index: pokemon.box.index })) {
     createPokemonList();
   }
 }
 
+const canDragPokemon = computed(() => {
+  const sort = boxTable.value.sort;
+  return (
+    features.value.columns.actions.edit &&
+    !isPokemonListFiltered.value &&
+    !boxTable.value.keyword.trim() &&
+    (!sort.length || (sort.length === 1 && sort[0].key === 'index'))
+  );
+});
+const { draggingIndex, lineStyle, startDrag } = useBoxRowDrag(movePokemon);
+
 function movePokemon(index: number, offset: number) {
   const targetIndex = index + offset;
-  if (simulatingCount || targetIndex < 0 || targetIndex >= PokemonBox.list.length) return;
+  if (simulationQueue.busy || targetIndex < 0 || targetIndex >= PokemonBox.list.length) return;
 
   PokemonBox.move(index, offset);
 
@@ -639,7 +695,7 @@ function movePokemon(index: number, offset: number) {
 }
 
 async function addPokemon() {
-  await asyncWatcher.wait;
+  if (!(await simulationQueue.waitUntilIdle())) return;
   if (await Popup.show(EditPokemonPopup)) {
     createPokemonList();
   }
@@ -711,7 +767,7 @@ function toggleFavorite(data: SimulatedPokemon) {
 <template>
   <div class="page">
     <div class="flex-row-start-start flex-wrap gap-5px">
-      <CommonSetting defer-commit :disable-growth="mode == 'candyBoost'" />
+      <CommonSetting defer-commit :disable-growth="features.disableGrowth" />
 
       <SettingButton title="表示設定" @open="beginDisplayEditing" @close="finishDisplayEditing">
         <template #label>
@@ -728,47 +784,8 @@ function toggleFavorite(data: SimulatedPokemon) {
             </td>
           </tr>
           <tr>
-            <th>メモ</th>
-            <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.memo"
-                >メモを列として表示</InputCheckbox
-              >
-            </td>
-          </tr>
-          <tr>
             <th>厳選</th>
             <td>
-              <div class="mt-5px">
-                <div class="flex-column gap-5px">
-                  <InputRadio v-model="displayConfig.pokemonList.evaluateList" :value="0"
-                    >非表示</InputRadio
-                  >
-                  <InputRadio v-model="displayConfig.pokemonList.evaluateList" :value="1"
-                    >総合スコアのみ</InputRadio
-                  >
-                  <InputRadio v-model="displayConfig.pokemonList.evaluateList" :value="2"
-                    >総合スコア＆とくい</InputRadio
-                  >
-                  <InputRadio v-model="displayConfig.pokemonList.evaluateList" :value="3"
-                    >総合スコア＆きのみ＆食材＆スキル</InputRadio
-                  >
-                </div>
-                <div class="w-300px">
-                  <small
-                    >きのみはきのみの数、食材は食材の数、スキルは発動期待値で評価しています。</small
-                  >
-                </div>
-              </div>
-              <div class="mt-5px">
-                <InputCheckbox v-model="displayConfig.pokemonList.selectEnergy"
-                  >厳選元値表示</InputCheckbox
-                >
-                <div class="w-300px">
-                  <small
-                    >厳選度の場合はエナジー、とくい厳選度の場合はその分野の数量を表示するかどうかのオプションです。</small
-                  >
-                </div>
-              </div>
               <div class="mt-5px">
                 <InputCheckbox v-model="displayConfig.pokemonList.selectDetail"
                   >最適でない進化先の厳選値も表示</InputCheckbox
@@ -782,59 +799,8 @@ function toggleFavorite(data: SimulatedPokemon) {
             </td>
           </tr>
           <tr>
-            <th>アメ情報</th>
-            <td>
-              <div class="flex-column gap-5px">
-                <div>
-                  <InputCheckbox v-model="displayConfig.pokemonList.candy">アメ情報</InputCheckbox>
-                </div>
-                <div>
-                  ブーストEXP倍率&nbsp;<InputNumber
-                    type="number"
-                    class="w-50px"
-                    v-model="displayConfig.candy.boostMultiply"
-                  />
-                  倍
-                </div>
-                <div>
-                  ブーストかけら倍率&nbsp;<InputNumber
-                    type="number"
-                    class="w-50px"
-                    v-model="displayConfig.candy.boostShard"
-                  />
-                  倍
-                </div>
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <th>基礎情報</th>
-            <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.baseInfo">基礎情報</InputCheckbox>
-            </td>
-          </tr>
-          <tr>
-            <th>食材数</th>
-            <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.foodInfo">食材数</InputCheckbox>
-            </td>
-          </tr>
-          <tr>
-            <th>シミュ詳細</th>
-            <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.simulatedInfo"
-                >シミュ詳細</InputCheckbox
-              >
-            </td>
-          </tr>
-          <tr>
             <th>表示設定</th>
             <td>
-              <div>
-                <InputCheckbox v-model="displayConfig.pokemonList.fixScore"
-                  >スコアまで列固定</InputCheckbox
-                >
-              </div>
               <div class="mt-5px">
                 1ページ表示件数&nbsp;<InputNumber
                   type="number"
@@ -849,95 +815,101 @@ function toggleFavorite(data: SimulatedPokemon) {
       </SettingButton>
     </div>
 
-    <SettingList class="align-self-stretch mt-5px">
-      <div>
-        <label>表示モード</label>
-        <div class="flex-row-start-center flex-wrap gap-10px">
-          <InputRadio v-model="mode" value="normal">通常</InputRadio>
-          <InputRadio v-model="mode" value="cleaning_detail">ボックス整理</InputRadio>
-          <InputRadio v-model="mode" value="candyBoost">アメブ</InputRadio>
-          <InputRadio v-model="mode" value="pureMint">まっしろミント</InputRadio>
-        </div>
-      </div>
-
-      <div>
-        <label>キーワード</label>
+    <div class="box-display-settings flex-row-start-start flex-wrap gap-3px mt-5px">
+      <SettingList class="box-settings">
         <div>
-          <InputText
-            type="text"
-            class="w-200px"
-            v-model="keyword"
-            placeholder="名前、食材名、スキル名など"
-          />
+          <label>表示</label>
+          <div class="flex-row-start-center flex-wrap gap-10px">
+            <InputToggle
+              v-model="displayPresets.selectedId"
+              :options="presetOptions"
+              wrap
+              aria-label="表示プリセット"
+            />
+            <div class="flex-row-start-center flex-wrap gap-5px">
+              <SettingButton @click="showDisplayPresets">
+                <template #label>プリセットを管理</template>
+              </SettingButton>
+              <SettingButton @click="showDisplaySettings">
+                <template #label>表示をカスタマイズ</template>
+              </SettingButton>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div>
-        <label>ボックス整理</label>
-        <div class="flex-row-start-center flex-wrap gap-10px">
-          <FormButton
-            class="important"
-            @click="deleteSelectedPokemon"
-            :disabled="selectedPokemonList.length == 0"
-            >選択したポケモン({{ selectedPokemonList.length }}匹)を削除</FormButton
-          >
-          <InputCheckbox v-if="isCleaningMode" v-model="config.pokemonList.cleaning.shinyLock"
-            >色違いも整理備考に表示する</InputCheckbox
-          >
-          <div v-if="isCleaningMode" class="flex-row-start-center flex-wrap gap-10px">
-            <InputRadio v-model="config.pokemonList.cleaning.mintCalculation" :value="0"
-              >ミント計算なし</InputRadio
-            >
-            <InputRadio v-model="config.pokemonList.cleaning.mintCalculation" :value="1"
-              >ミント後チェックリスト該当個体のみ表示</InputRadio
-            >
-            <InputRadio v-model="config.pokemonList.cleaning.mintCalculation" :value="2"
-              >全員ミント表示</InputRadio
-            >
+        <div>
+          <label>キーワード</label>
+          <div>
+            <InputText
+              type="text"
+              class="w-200px"
+              v-model="boxTable.keyword"
+              placeholder="名前、食材名、スキル名など"
+            />
           </div>
         </div>
-      </div>
-      <div v-if="mode == 'candyBoost'">
-        <label>アメブースト</label>
-        <div class="flex-row-start-center flex-wrap gap-10px">
-          <div>
-            EXP倍率&nbsp;<InputNumber class="w-50px" v-model="config.candy.boostMultiply" /> 倍
-          </div>
-          <div>
-            かけら倍率&nbsp;<InputNumber class="w-50px" v-model="config.candy.boostShard" /> 倍
-          </div>
-        </div>
-      </div>
-    </SettingList>
 
-    <div v-if="mode == 'cleaning_detail'">
-      <TabList class="mt-5px">
-        <div :class="{ active: cleaningDetailTab == 0 }" @click="cleaningDetailTab = 0">
-          サマリー情報
+        <div>
+          <label>ボックス整理</label>
+          <div class="flex-row-start-center flex-wrap gap-10px">
+            <FormButton
+              class="important"
+              @click="deleteSelectedPokemon"
+              :disabled="selectedPokemonList.length == 0"
+              >選択したポケモン({{ selectedPokemonList.length }}匹)を削除</FormButton
+            >
+          </div>
         </div>
-        <div :class="{ active: cleaningDetailTab == 1 }" @click="cleaningDetailTab = 1">
-          詳細{{
-            cleaningDetailSeed || cleaningDetailPokemon
-              ? `(${cleaningDetailSeed ?? cleaningDetailPokemon})`
-              : null
-          }}
+
+        <div v-if="candyColumnsVisible">
+          <label>アメブースト</label>
+          <div class="flex-row-start-center flex-wrap gap-10px">
+            <div>
+              EXP倍率&nbsp;<InputNumber class="w-50px" v-model="features.boostMultiply" /> 倍
+            </div>
+            <div>
+              かけら倍率&nbsp;<InputNumber class="w-50px" v-model="features.boostShard" /> 倍
+            </div>
+          </div>
         </div>
-      </TabList>
+      </SettingList>
+      <InputToggle
+        class="box-view-toggle"
+        v-model="boxView"
+        aria-label="表示切り替え"
+        :options="[
+          { value: 'list', label: '一覧' },
+          { value: 'summary', label: 'サマリー' },
+        ]"
+      />
     </div>
+    <BaseAlert
+      v-if="isShowPokemonList && isPokemonListFiltered"
+      class="mt-5px"
+      closable
+      close-label="サマリーの絞り込みを解除"
+      @close="clearSummaryFilter"
+    >
+      絞り込み: {{ boxTable.seed ?? boxTable.pokemon }}
+    </BaseAlert>
 
     <div class="pokemon-list mt-5px" v-if="isShowPokemonList">
       <AsyncWatcherArea :asyncWatcher="asyncWatcher">
         <SortableTable
+          :key="presetTableKey"
+          :initial-filters="boxTable.filters"
+          @update:filters="boxTable.filters = $event"
           :dataList="filteredPokemonList"
           :columnList="columnList"
-          v-model:setting="config.sortableTable.pokemonList2"
+          v-model:setting="tableSetting"
           :fixColumn="fixColumn"
           :pager="config.pokemonList.pageUnit"
           scroll
           :grid="4"
           @clickRow="
             (data) => {
-              data.selected = !data.box?.favorite && !data.box?.useMint && !data.selected;
+              if (features.columns.actions.select)
+                data.selected = !data.box?.favorite && !data.box?.useMint && !data.selected;
             }
           "
           selectedField="selected"
@@ -946,15 +918,33 @@ function toggleFavorite(data: SimulatedPokemon) {
             <img :src="option.img" alt="" class="w-20px h-20px" />{{ option.label }}
           </template>
           <template #edit="{ data, isFiltered }">
-            <div v-if="!data.box?.useMint" class="flex-row-start-center gap-3px">
+            <span v-if="data.box?.useMint" hidden :data-box-index="data.box.index"></span>
+            <div v-else class="flex-row-start-center gap-3px" :data-box-index="data.box.index">
+              <FormButton
+                v-if="canDragPokemon && !isFiltered"
+                class="pokemon-drag-handle"
+                type="button"
+                title="ドラッグで並び替え"
+                :aria-label="`No.${data.box.index + 1}を並び替え`"
+                @click.stop
+                @pointerdown="
+                  !simulationQueue.busy &&
+                  startDrag($event, data.box.index, boxTable.sort[0]?.direction ?? 1)
+                "
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path :d="mdiDrag" />
+                </svg>
+              </FormButton>
               <InputCheckbox
                 v-model="data.selected"
+                v-if="features.columns.actions.select"
                 class="mr-5px"
                 readonly
                 :disabled="data.box?.favorite || data.box?.useMint"
               ></InputCheckbox>
               <svg
-                v-if="!data.box?.useMint"
+                v-if="features.columns.actions.edit"
                 viewBox="0 0 100 100"
                 width="16"
                 @click.stop="showEditPopup(data)"
@@ -964,43 +954,8 @@ function toggleFavorite(data: SimulatedPokemon) {
                   fill="#888"
                 />
               </svg>
-              <template
-                v-if="
-                  !isPokemonListFiltered &&
-                  !isFiltered &&
-                  ((config.sortableTable.pokemonList2.sort.length == 1 &&
-                    config.sortableTable.pokemonList2.sort[0].key == 'index') ||
-                    config.sortableTable.pokemonList2.sort.length == 0)
-                "
-              >
-                <svg
-                  class="mobile-hidden-action"
-                  viewBox="0 0 100 100"
-                  width="14"
-                  @click.stop="
-                    movePokemon(
-                      data.box.index,
-                      -(config.sortableTable.pokemonList2.sort[0]?.direction ?? 1),
-                    )
-                  "
-                >
-                  <path d="M0,70 L50,20 L100,70z" fill="#888" />
-                </svg>
-                <svg
-                  class="mobile-hidden-action"
-                  viewBox="0 0 100 100"
-                  width="14"
-                  @click.stop="
-                    movePokemon(
-                      data.box.index,
-                      config.sortableTable.pokemonList2.sort[0]?.direction ?? 1,
-                    )
-                  "
-                >
-                  <path d="M0,30 L50,80 L100,30z" fill="#888" />
-                </svg>
-              </template>
               <svg
+                v-if="features.columns.actions.delete"
                 class="mobile-hidden-action"
                 viewBox="0 0 100 100"
                 width="14"
@@ -1012,6 +967,7 @@ function toggleFavorite(data: SimulatedPokemon) {
                 />
               </svg>
               <div
+                v-if="features.columns.actions.fix"
                 class="mobile-hidden-action"
                 title="チームのシミュレーションで固定・除外する設定"
               >
@@ -1054,7 +1010,7 @@ function toggleFavorite(data: SimulatedPokemon) {
                 </svg>
               </div>
               <StarIcon
-                v-if="mode == 'cleaning_detail' && !data.box?.useMint"
+                v-if="features.columns.actions.favorite && !data.box?.useMint"
                 @click.stop="toggleFavorite(data)"
                 class="fs-14px"
                 :style="{ color: data.box?.favorite ? '#FFD700' : '#888' }"
@@ -1113,7 +1069,7 @@ function toggleFavorite(data: SimulatedPokemon) {
           </template>
 
           <template #name="{ data }">
-            <NameLabel :pokemon="data" :memoHidden="config.pokemonList.memo" />
+            <NameLabel :pokemon="data" :memoHidden="isBoxColumnVisible(features.columns, 'memo')" />
           </template>
 
           <template #lv="{ data }">
@@ -1242,9 +1198,17 @@ function toggleFavorite(data: SimulatedPokemon) {
             </div>
           </template>
         </SortableTable>
+        <Teleport to="body">
+          <template v-if="draggingIndex !== null">
+            <div v-if="lineStyle" class="pokemon-drop-line" :style="lineStyle"></div>
+            <div class="pokemon-drag-guide" role="status">
+              No.{{ draggingIndex + 1 }} を移動中　ページ番号に重ねてページ切り替え
+            </div>
+          </template>
+        </Teleport>
       </AsyncWatcherArea>
 
-      <ResultSummaryCard v-if="mode == 'candyBoost'" title="サマリ情報" class="flex-00auto">
+      <ResultSummaryCard v-if="features.candySummary" title="サマリ情報" class="flex-00auto">
         <div class="p-5px">
           <InputCheckbox v-model="config.pokemonList.candyBoostIncludeNormal">
             ブースト外も集計対象にする
@@ -1274,12 +1238,15 @@ function toggleFavorite(data: SimulatedPokemon) {
       </div>
     </div>
 
-    <template v-if="mode == 'cleaning_detail'">
-      <div class="pokemon-list mt-5px cleaning-detail-summary" v-show="cleaningDetailTab == 0">
+    <template v-if="boxView == 'summary'">
+      <div class="pokemon-list mt-5px cleaning-detail-summary">
         <AsyncWatcherArea :asyncWatcher="asyncWatcher">
           <SortableTable
             v-if="!asyncWatcher.executing"
             scroll
+            :key="presetTableKey"
+            :setting="{ sort: boxTable.summarySort }"
+            @update:setting="boxTable.summarySort = $event.sort"
             :dataList="cleaningDetailSummaryList"
             :columnList="[
               {
@@ -1307,7 +1274,7 @@ function toggleFavorite(data: SimulatedPokemon) {
                 type: Number,
                 sortDescendingFirst: true,
               },
-              ...(config.pokemonList.cleaning.mintCalculation > 0
+              ...(mintCalculation > 0
                 ? [
                     {
                       key: 'mintCandidateNum',
@@ -1325,18 +1292,18 @@ function toggleFavorite(data: SimulatedPokemon) {
               <div class="flex-row-start-center gap-5px">
                 <FormButton
                   @click="
-                    cleaningDetailSeed = null;
-                    cleaningDetailPokemon = data.name == '全員' ? null : data.name;
-                    cleaningDetailTab = 1;
+                    boxTable.seed = null;
+                    boxTable.pokemon = data.name == '全員' ? null : data.name;
+                    boxView = 'list';
                   "
                   >確認</FormButton
                 >
                 <FormButton
                   :disabled="(Pokemon.map[data.seed]?.afterList.length ?? 0) <= 1"
                   @click="
-                    cleaningDetailPokemon = null;
-                    cleaningDetailSeed = data.seed;
-                    cleaningDetailTab = 1;
+                    boxTable.pokemon = null;
+                    boxTable.seed = data.seed;
+                    boxView = 'list';
                   "
                   >種ポケで絞り込み</FormButton
                 >
@@ -1348,7 +1315,6 @@ function toggleFavorite(data: SimulatedPokemon) {
         <div class="box-actions flex-row-start-center gap-5px">
           <FormButton class="execute" @click="addPokemon">ポケモン新規追加</FormButton>
           <FormButton @click="$router.push('/screenshot-import')">スクショから追加(β版)</FormButton>
-          <div>PTシミュは別ページに移りました</div>
           <!-- <FormButton @click="simulationPrepareTeam">準備シミュ</FormButton> -->
           <FormButton @click="showGoogleSpreadsheetPopup" class="ml-auto">
             Googleスプレッドシート連携
@@ -1364,10 +1330,70 @@ function toggleFavorite(data: SimulatedPokemon) {
 </template>
 
 <style lang="scss" scoped>
+.pokemon-drop-line,
+.pokemon-drag-guide {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+}
+.pokemon-drop-line {
+  height: 3px;
+  background: #e32636;
+}
+.pokemon-drag-guide {
+  right: 8px;
+  bottom: 8px;
+  max-width: calc(100vw - 40px);
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--color-primary-strong);
+  color: white;
+  font-size: 12px;
+}
+.pokemon-drag-handle {
+  display: flex;
+  padding: 0;
+  border: none;
+  color: var(--color-primary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+
+  &,
+  &:hover:not(:disabled) {
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+  }
+  svg {
+    width: 24px;
+    height: 24px;
+  }
+}
+
 .page {
   display: flex;
   flex-direction: column;
   height: 100%;
+
+  .box-display-settings {
+    flex: 0 0 auto;
+
+    .box-settings {
+      display: contents;
+
+      > div,
+      > div > div {
+        min-width: 0;
+        max-width: 100%;
+      }
+    }
+
+    .box-view-toggle {
+      margin-left: auto;
+      align-self: flex-end;
+    }
+  }
 
   .pokemon-list {
     flex: 1 1 0;
@@ -1544,10 +1570,6 @@ function toggleFavorite(data: SimulatedPokemon) {
     width: 60px;
     min-width: 60px;
     max-width: 60px;
-  }
-
-  .page .pokemon-list .mobile-hidden-action {
-    display: none;
   }
 
   .page .pokemon-list .box-actions {

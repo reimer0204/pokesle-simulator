@@ -156,3 +156,52 @@ test('エレズンはせいかくに応じた片方だけの厳選結果なら�
     config.pokemonList.selectDetail = false;
   }
 });
+
+test('ミント差分の左に元の厳選度を表示し、上昇・低下・同値・元値0を維持する', async () => {
+  config.pokemonList.selectDetail = false;
+  for (const [before, after, expected] of [
+    [0.8, 0.9, '90.0%80.0%+10.0%'],
+    [0.8, 0.7, '70.0%80.0%-10.0%'],
+    [0.8, 0.8, '80.0%80.0%0.0%'],
+    [0, 0.1, '10.0%0.0%+10.0%'],
+  ]) {
+    const html = await render({
+      max: {
+        best: { energy: { name: 'テスト', score: after } },
+        テスト: { energy: { score: before, pureMint: { score: after } } },
+      },
+    });
+    assert.ok(html.includes('class="original"'));
+    assert.equal(html.replace(/<[^>]*>/g, '').replace(/\s+/g, ''), expected);
+  }
+});
+
+test('比較元が未取得なら元の厳選度と差分を表示しない', async () => {
+  const html = await render({
+    max: {
+      best: { energy: { name: 'テスト', score: 0.9 } },
+      テスト: { energy: { pureMint: { score: 0.9 } } },
+    },
+  });
+  assert.ok(html.includes('90.0%'));
+  assert.ok(!html.includes('class="original"'));
+  assert.ok(!html.includes('class="diff'));
+});
+
+test('厳選元値を表示する場合もエナジーと数量の書式で元値を併記する', async () => {
+  for (const [type, before, after, expected] of [
+    ['energy', 1234.2, 2345.6, '2,3461,234+1,111'],
+    ['specialty', 12.34, 15.67, '15.712.3+3.3'],
+  ]) {
+    const html = await render(
+      {
+        max: {
+          best: { [type]: { name: 'テスト' } },
+          テスト: { [type]: { value: before, pureMint: { value: after } } },
+        },
+      },
+      { type, field: 'value' },
+    );
+    assert.equal(html.replace(/<[^>]*>/g, '').replace(/\s+/g, ''), expected);
+  }
+});
