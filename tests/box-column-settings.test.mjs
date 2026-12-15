@@ -130,6 +130,64 @@ test('非表示列・非表示の境界・グループ移動・固定なしを�
   assert.equal(model.countFixedBoxColumns(list, settings), 0);
 });
 
+test('ボックス情報は独立した7項目で、どれか1つでも選ぶと1列として表示・固定できる', () => {
+  const settings = model.createBoxColumnSettings();
+  assert.deepEqual(
+    Array.from(model.boxInfoFields, (c) => c.name),
+    ['No', '名前', 'Lv', 'メモ', '食材構成', 'サブスキル', '性格'],
+  );
+  assert.equal(model.isBoxColumnVisible(settings, 'boxInfo'), false);
+  const ordered = model.orderBoxColumns(columns, settings);
+  assert.equal(ordered.filter((c) => c.key === 'boxInfo').length, 1);
+  settings.fixedThrough = 'boxInfo';
+  for (const { key, field } of model.boxInfoFields) {
+    const original = model.isBoxColumnVisible(settings, field);
+    settings.visibility[key] = true;
+    assert.equal(model.isBoxColumnVisible(settings, 'boxInfo'), true);
+    assert.equal(model.countFixedBoxColumns(ordered, settings), 3);
+    assert.equal(model.isBoxColumnVisible(settings, field), original);
+    settings.visibility[key] = false;
+    assert.equal(model.isBoxColumnVisible(settings, 'boxInfo'), false);
+  }
+});
+
+test('ボックス情報の一括切り替えは通常列と独立し、同時表示を保存できる', () => {
+  const settings = model.createBoxColumnSettings();
+  for (const enabled of [true, false]) {
+    model.setBoxColumnGroupVisible(settings, 'boxInfo', enabled, columns);
+    for (const { key } of model.boxInfoFields)
+      assert.equal(model.isBoxColumnVisible(settings, key), enabled);
+    assert.equal(model.isBoxColumnVisible(settings, 'name'), true);
+    assert.equal(model.isBoxColumnVisible(settings, 'memo'), true);
+    assert.deepEqual(plain(model.normalizeBoxColumnSettings(plain(settings))), plain(settings));
+  }
+  settings.visibility['boxInfo.name'] = true;
+  model.setBoxColumnGroupVisible(settings, 'name', false, columns);
+  assert.equal(model.isBoxColumnVisible(settings, 'boxInfo.name'), true);
+  assert.equal(model.isBoxColumnVisible(settings, 'name'), false);
+});
+
+test('旧1列設定の表示内容・並び順・固定範囲を引き継ぎ、通常列と重複させない', () => {
+  const old = model.createBoxColumnSettings();
+  old.groupOrder = old.groupOrder.filter((id) => id !== 'boxInfo');
+  delete old.groupVisibility.boxInfo;
+  old.fixedThrough = 'subSkill';
+  old.visibility.natureName = false;
+  const settings = model.normalizeBoxColumnSettings({ ...old, combineBoxInfo: true });
+  assert.equal(settings.fixedThrough, 'boxInfo');
+  assert.equal(settings.groupOrder.indexOf('boxInfo'), old.groupOrder.indexOf('name'));
+  assert.equal(model.isBoxColumnVisible(settings, 'lv'), true);
+  assert.equal(model.isBoxColumnVisible(settings, 'boxInfo.lv'), false);
+  for (const { key, field } of model.boxInfoFields) {
+    if (field === 'lv') continue;
+    assert.equal(model.isBoxColumnVisible(settings, key), model.isBoxColumnVisible(old, field));
+    assert.equal(model.isBoxColumnVisible(settings, field), false);
+  }
+  const separate = model.normalizeBoxColumnSettings({ ...old, combineBoxInfo: false });
+  assert.equal(model.isBoxColumnVisible(separate, 'boxInfo'), false);
+  assert.equal(model.isBoxColumnVisible(separate, 'name'), true);
+});
+
 test('先頭列を全てOFFにすると列自体を隠し、アメ列の一部だけONでも倍率UIを有効にする', () => {
   const settings = model.createBoxColumnSettings();
   for (const key of Object.keys(settings.actions)) settings.actions[key] = false;

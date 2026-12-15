@@ -81,11 +81,11 @@ const doGet = (e) => {
       <InputText type="text" v-model="config.pokemonBox.gs.sheet" placeholder="連携用シート名" />
       <small>エクスポート時に一度シートの内容はクリアされるので、連携用のまっさらなシートを用意してください。</small>
 
-      <InputCheckbox v-model="config.pokemonBox.gs.autoExport">ポケモンの情報を編集する度にエクスポートする</InputCheckbox>
+      <InputCheckbox v-model="config.pokemonBox.gs.autoExport">ボックスの内容を変更する度に自動でエクスポートする</InputCheckbox>
       <InputCheckbox
         v-model="config.pokemonBox.gs.syncConfig"
       >
-        設定も同期する
+        設定も同期する<template v-if="config.pokemonBox.gs.autoExport">（設定変更時も自動でエクスポートされるようになります）</template>
       </InputCheckbox>
 
       <FormButton @click="exportSpreadsheet">エクスポート</FormButton>

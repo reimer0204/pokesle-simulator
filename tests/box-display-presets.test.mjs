@@ -5,13 +5,14 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as Vue from 'vue';
 
-function load(path, dependencies = {}) {
+function load(path, dependencies = {}, globals = {}) {
   const exports = {};
   vm.runInNewContext(
     ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText,
     {
+      ...globals,
       exports,
       require: (name) => {
         assert.ok(name in dependencies, name);
@@ -32,6 +33,32 @@ const { useBoxDisplayPresets } = load('../src/models/pokemon-box/use-box-display
 });
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const create = model.createDefaultBoxDisplayPresets;
+
+test('初期4プリセットはPCで個別列、スマートフォンでボックス情報を表示し、保存後は画面幅に依存しない', () => {
+  const mobileColumns = load(
+    '../src/models/pokemon-box/box-column-settings.ts',
+    {},
+    {
+      matchMedia: () => ({ matches: true }),
+    },
+  );
+  const mobileModel = load('../src/models/pokemon-box/box-display-presets.ts', {
+    './box-column-settings': mobileColumns,
+  });
+  for (const mobile of [false, true]) {
+    const state = (mobile ? mobileModel : model).createDefaultBoxDisplayPresets();
+    for (const { settings } of state.list) {
+      assert.equal(settings.columns.fixedThrough, mobile ? 'boxInfo' : 'name');
+      for (const { field, key } of columns.boxInfoFields) {
+        assert.equal(columns.isBoxColumnVisible(settings.columns, field), !mobile, field);
+        assert.equal(columns.isBoxColumnVisible(settings.columns, key), mobile, key);
+      }
+    }
+    state.list[0].settings.columns.visibility['boxInfo.name'] = !mobile;
+    const restored = (mobile ? model : mobileModel).normalizeBoxDisplayPresets(plain(state));
+    assert.deepEqual(plain(restored), plain(state));
+  }
+});
 
 function setup(t) {
   const scope = Vue.effectScope();

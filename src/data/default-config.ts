@@ -1,4 +1,5 @@
 import SortableTable from '../components/sortable-table.vue';
+import { isMobileBoxLayout } from '@/models/pokemon-box/box-column-settings';
 import { createDefaultBoxDisplayPresets } from '@/models/pokemon-box/box-display-presets';
 import Berry from './berry.ts';
 import { Food, Cooking } from './food_and_cooking.ts';
@@ -73,7 +74,7 @@ const defaultConfig = {
     selectEnergy: false,
     evaluateList: 2,
     baseInfo: true,
-    subSkillShort: true,
+    subSkillShort: isMobileBoxLayout() ? 2 : 1,
     foodInfo: false,
     simulatedInfo: false,
     fixScore: false,
@@ -123,7 +124,6 @@ const defaultConfig = {
     selectBorder: 90,
     field: 'ワカクサ本島',
     fieldEx: 1,
-    fieldExMainBerry: '',
     fieldSettings: createFieldSettings(),
     berryList: ['', '', ''],
     berryEnergyRate: Object.fromEntries(Berry.list.map((berry) => [berry.name, 1])),

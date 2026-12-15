@@ -48,6 +48,7 @@ function defaultSettings() {
     pokemonList: {
       displayPresets: presets.createDefaultBoxDisplayPresets(),
       pageUnit: 50,
+      subSkillShort: 1,
       memo: false,
       cleaning: { shinyLock: true, mintCalculation: 0 },
     },
@@ -67,7 +68,7 @@ function defaultSettings() {
   };
 }
 
-function configModule() {
+function configModule(saved = null, syncModule = sync) {
   return loadModule(
     '../src/models/config.ts',
     {
@@ -78,7 +79,7 @@ function configModule() {
       ),
       '../data/default-config': { default: defaultSettings() },
       './utils/merge-object': { default: mergeObject },
-      './config-sync': sync,
+      './config-sync': syncModule,
       '@/data/sub-skill': { default: { list: [] } },
       './evaluate-setting': { migrateEvaluateConfig() {} },
       './field-setting': { migrateFieldSettings() {} },
@@ -88,9 +89,31 @@ function configModule() {
         needsCheckListPokemonConditionMigration: () => false,
       },
     },
-    { localStorage: { getItem: () => null, setItem() {} } },
+    { localStorage: { getItem: () => JSON.stringify(saved), setItem() {} } },
   );
 }
+
+test('廃止したEXメインきのみを端末の読み込み時と同期設定の検証前に除去する', () => {
+  const saved = defaultSettings();
+  saved.simulation.fieldExMainBerry = null;
+  saved.simulation.cookingSettings.カレー.lv = 10;
+  const { default: config, prepareSyncedConfig } = configModule(saved, {
+    ...sync,
+    validateSyncConfig(value, defaults) {
+      assert.ok(!Object.hasOwn(value.simulation, 'fieldExMainBerry'));
+      return sync.validateSyncConfig(value, defaults);
+    },
+  });
+  assert.equal(config.simulation.cookingSettings.カレー.lv, 10);
+  assert.ok(!Object.hasOwn(sync.getSyncConfig(config).simulation, 'fieldExMainBerry'));
+  saved.simulation.cookingSettings.カレー.lv = 20;
+  for (const berry of [null, '', 'オレンのみ']) {
+    saved.simulation.fieldExMainBerry = berry;
+    const next = prepareSyncedConfig(sync.readConfigRows(sync.createConfigRows(saved)));
+    assert.equal(next.simulation.cookingSettings.カレー.lv, 20);
+    assert.ok(!Object.hasOwn(next.simulation, 'fieldExMainBerry'));
+  }
+});
 
 test('50,000文字超の日本語・絵文字を分割し、行順が変わっても完全に復元する', () => {
   const value = defaultSettings();
@@ -138,6 +161,7 @@ test('受信時にも端末値を保護し、厳選条件変更時だけテー�
   remote.pokemonBox.gs.url = 'https://other.invalid';
   remote.pokemonBox.gs.syncConfig = false;
   remote.pokemonList.pageUnit = 999;
+  remote.pokemonList.subSkillShort = 2;
   remote.pokemonList.cleaning.mintCalculation = 2;
   remote.version.history = 999;
   remote.version.evaluateTable = 999;
@@ -147,6 +171,7 @@ test('受信時にも端末値を保護し、厳選条件変更時だけテー�
   assert.equal(next.tmpEvaluate.workerNum, 2);
   assert.deepEqual(plain(next.pokemonBox.gs), plain(config.pokemonBox.gs));
   assert.equal(next.pokemonList.pageUnit, 50);
+  assert.equal(next.pokemonList.subSkillShort, 1);
   assert.equal(next.pokemonList.cleaning.mintCalculation, 2);
   assert.equal(next.version.history, 999);
   assert.equal(next.version.evaluateTable, 3);
@@ -357,12 +382,19 @@ test('設定変更を遅延送信し、同期無効・自動送信無効・取�
   assert.equal(timers.length, 1);
 });
 
-test('表示プリセット一覧・選択IDは同期で送信も上書きもせず、端末の保存値を保持する', () => {
+test('表示プリセット一覧・選択ID・ボックス情報と通常列の表示設定は同期で送信も上書きもしない', () => {
   const { default: config, prepareSyncedConfig } = configModule();
+  const columns = config.pokemonList.displayPresets.list[0].settings.columns;
+  columns.visibility['boxInfo.index'] = true;
+  columns.visibility['boxInfo.name'] = true;
+  columns.visibility.name = false;
+  columns.actions.edit = false;
+  columns.groupVisibility.candy = true;
   presets.addBoxDisplayPreset(config.pokemonList.displayPresets, '端末用');
   const local = plain(config.pokemonList.displayPresets);
   const remote = defaultSettings();
   remote.pokemonList.displayPresets.selectedId = 'candyBoost';
+  remote.pokemonList.displayPresets.list[1].settings.columns.visibility['boxInfo.memo'] = true;
   assert.equal(sync.getSyncConfig(config).pokemonList.displayPresets, undefined);
   const imported = prepareSyncedConfig(remote);
   assert.deepEqual(plain(imported.pokemonList.displayPresets), local);

@@ -1,6 +1,7 @@
 export const boxColumnGroups = [
   ['pokedex', '図鑑番号'],
   ['index', 'No'],
+  ['boxInfo', 'ボックス情報'],
   ['name', '名前'],
   ['cleaningNotes', '整理備考'],
   ['memo', 'メモ'],
@@ -25,6 +26,20 @@ export const boxColumnGroups = [
   ['skillSimulation', 'スキル詳細'],
   ['energySimulation', 'エナジー・サポート'],
 ] as const;
+
+export const boxInfoFields = [
+  'index',
+  'name',
+  'lv',
+  'memo',
+  'foodNameList',
+  'subSkill',
+  'natureName',
+].map((field) => ({
+  field,
+  key: `boxInfo.${field}`,
+  name: boxColumnGroups.find(([id]) => id === field)![1],
+}));
 
 export const boxActionLabels = {
   select: 'チェックボックス',
@@ -87,6 +102,7 @@ export interface BoxColumn {
 }
 
 export function getBoxColumnGroup(key: string) {
+  if (key.startsWith('boxInfo.')) return 'boxInfo';
   const evaluate = /^(energy|specialty|berry|food|skill)_(percentile|value)_/.exec(key);
   if (evaluate) return `${evaluate[1]}Evaluate`;
   for (const [group, keys] of Object.entries(groupedKeys)) {
@@ -95,14 +111,24 @@ export function getBoxColumnGroup(key: string) {
   return boxColumnGroups.some(([group]) => group === key) ? key : 'foodCounts';
 }
 
+// 画面サイズは初期値にだけ使い、回転やリサイズで保存済みの表示設定を切り替えない。
+export function isMobileBoxLayout(): boolean {
+  return (
+    globalThis.matchMedia?.('(max-width: 600px), (max-width: 900px) and (max-height: 500px)')
+      .matches ?? false
+  );
+}
+
 // 旧プリセットと共通の表示設定を、一度だけ列単位の初期状態へ引き継ぐ。
 export function createBoxColumnSettings(features: any = {}, legacy: any = {}): BoxColumnSettings {
+  const mobile = isMobileBoxLayout();
   const display = legacy.pokemonList ?? {};
   const evaluate = display.evaluateList ?? 2;
   const groupVisibility: Record<string, boolean> = {
+    boxInfo: mobile,
     pokedex: features.pokedex ?? false,
     cleaningNotes: features.cleaningNotes ?? false,
-    memo: display.memo ?? false,
+    memo: display.memo ?? true,
     candy: features.candy ?? display.candy ?? false,
     energyEvaluate: evaluate >= 1,
     specialtyEvaluate: evaluate === 2,
@@ -112,6 +138,9 @@ export function createBoxColumnSettings(features: any = {}, legacy: any = {}): B
     baseInfo: display.baseInfo ?? true,
     foodCounts: display.foodInfo ?? false,
   };
+  if (mobile) {
+    for (const { field } of boxInfoFields) groupVisibility[field] = false;
+  }
   for (const [group] of boxColumnGroups) {
     if (group.endsWith('Simulation')) groupVisibility[group] = display.simulatedInfo ?? false;
   }
@@ -132,7 +161,7 @@ export function createBoxColumnSettings(features: any = {}, legacy: any = {}): B
     visibility,
     groupVisibility,
     groupOrder: boxColumnGroups.map(([key]) => key),
-    fixedThrough: display.fixScore ? 'score' : 'name',
+    fixedThrough: display.fixScore ? 'score' : mobile ? 'boxInfo' : 'name',
   };
 }
 
@@ -156,16 +185,34 @@ export function normalizeBoxColumnSettings(value: any, features: any = {}, legac
         value.groupOrder.filter((key: unknown) => typeof key === 'string' && valid.has(key)),
       ),
     ];
+    if (!result.groupOrder.includes('boxInfo')) {
+      const anchor = value.combineBoxInfo === true ? 'name' : 'index';
+      const position = result.groupOrder.indexOf(anchor);
+      if (position >= 0)
+        result.groupOrder.splice(position + (anchor === 'index' ? 1 : 0), 0, 'boxInfo');
+    }
     for (const [key] of boxColumnGroups)
       if (!result.groupOrder.includes(key)) result.groupOrder.push(key);
   }
   if (value.fixedThrough === null || typeof value.fixedThrough === 'string')
     result.fixedThrough = value.fixedThrough;
+  // 旧1列表示の選択内容を移し、移行直後の二重表示を防ぐ。
+  if (value.combineBoxInfo === true) {
+    for (const { field, key } of boxInfoFields) {
+      if (field === 'lv') continue; // 旧1列表示ではLvは独立した列
+      result.visibility[key] = isBoxColumnVisible(result, field);
+      result.visibility[field] = false;
+      if (result.fixedThrough === field) result.fixedThrough = 'boxInfo';
+    }
+  }
+  result.groupVisibility.boxInfo ??= false;
   return result;
 }
 
-export function isBoxColumnVisible(settings: BoxColumnSettings, key: string) {
+export function isBoxColumnVisible(settings: BoxColumnSettings, key: string): boolean {
   if (key === 'edit') return Object.values(settings.actions).some(Boolean);
+  if (key === 'boxInfo')
+    return boxInfoFields.some((field) => isBoxColumnVisible(settings, field.key));
   if (typeof settings.visibility[key] === 'boolean') return settings.visibility[key];
   if (/_(value)_/.test(key) && settings.groupVisibility.evaluateValues === false) return false;
   return settings.groupVisibility[getBoxColumnGroup(key)] !== false;
@@ -202,7 +249,7 @@ export function setBoxColumnGroupVisible(
   columns: readonly BoxColumn[],
 ) {
   settings.groupVisibility[group] = enabled;
-  for (const column of columns) {
+  for (const column of group === 'boxInfo' ? boxInfoFields : columns) {
     if (getBoxColumnGroup(column.key) === group) settings.visibility[column.key] = enabled;
   }
 }
@@ -211,7 +258,7 @@ export function resetBoxColumnSettings(): BoxColumnSettings {
   return {
     actions: { select: true, edit: true, delete: true, fix: true, favorite: true },
     visibility: {},
-    groupVisibility: {},
+    groupVisibility: { boxInfo: true },
     groupOrder: boxColumnGroups.map(([key]) => key),
     fixedThrough: 'name',
   };

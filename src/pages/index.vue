@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiDrag } from '@mdi/js';
+import { mdiAccountMinus, mdiAccountPlus, mdiDelete, mdiDrag, mdiPencil, mdiStar } from '@mdi/js';
 import { useBoxRowDrag } from '@/models/pokemon-box/use-box-row-drag';
 import EditPokemonPopup from '../components/pokemon-edit-popup.vue';
 import GoogleSpreadsheetPopup from '../components/google-spreadsheet-popup.vue';
@@ -28,16 +28,17 @@ import type { PokemonBoxType, SimulatedPokemon } from '@/type.ts';
 import SubSkill from '@/data/sub-skill.ts';
 import InputCheckbox from '@/components/form/input-checkbox.vue';
 import InputToggle from '@/components/form/input-toggle.vue';
-import StarIcon from '@/components/icon/star-icon.vue';
 import ResultSummaryCard from '@/components/result-summary-card.vue';
 import BoxDisplaySettingsPopup from '@/components/box-display-settings-popup.vue';
 import BoxDisplayPresetsPopup from '@/components/box-display-presets-popup.vue';
 import { useBoxDisplayPresets } from '@/models/pokemon-box/use-box-display-presets';
 import {
+  boxInfoFields,
   countFixedBoxColumns,
   hasCandyColumns,
   isBoxColumnVisible,
   orderBoxColumns,
+  setBoxColumnGroupVisible,
 } from '@/models/pokemon-box/box-column-settings';
 import {
   getMintImprovedBoxIndexSet,
@@ -51,6 +52,7 @@ const {
 } = useConfigDraft(config);
 
 type BoxSimulatedPokemon = SimulatedPokemon & {
+  selected?: boolean;
   boostCandyNum?: number | null;
   boostCandyShard?: number | null;
   bestBoostCandyNum?: number | null;
@@ -104,10 +106,15 @@ const tableSetting = computed({
   set: (value) => {
     boxTable.value.sort = value.sort;
     const hidden = new Set(value.hiddenColumn);
+    const settings = features.value.columns;
     for (const column of columnList.value) {
       const visible = !hidden.has(column.key);
-      if (column.key !== 'edit' && isBoxColumnVisible(features.value.columns, column.key) !== visible)
-        features.value.columns.visibility[column.key] = visible;
+      if (column.key === 'edit' || isBoxColumnVisible(settings, column.key) === visible) continue;
+      if (column.key === 'boxInfo') {
+        setBoxColumnGroupVisible(settings, 'boxInfo', visible, availableColumnList.value);
+      } else {
+        settings.visibility[column.key] = visible;
+      }
     }
   },
 });
@@ -464,6 +471,13 @@ const availableColumnList = computed(() => {
   result.push(
     { key: 'index', name: 'No', type: Number, convert: (x) => x.box.index },
     {
+      key: 'boxInfo',
+      name: 'ボックス情報',
+      type: String,
+      class: 'box-info-column',
+      convert: (x) => x.box.name,
+    },
+    {
       key: 'name',
       name: '名前',
       type: String,
@@ -650,8 +664,22 @@ const availableColumnList = computed(() => {
   }));
 });
 
+const visibleBoxInfo = computed(() =>
+  boxInfoFields
+    .filter(({ key }) => isBoxColumnVisible(features.value.columns, key))
+    .map(({ field }) => field),
+);
 const columnList = computed(() =>
-  orderBoxColumns(availableColumnList.value, features.value.columns),
+  orderBoxColumns(availableColumnList.value, features.value.columns).map((column) => {
+    if (column.key === 'boxInfo') return { ...column, fields: visibleBoxInfo.value };
+    if (
+      column.key === 'index' ||
+      column.key === 'lv' ||
+      !boxInfoFields.some(({ field }) => field === column.key)
+    )
+      return column;
+    return { ...column, template: 'boxInfo', fields: [column.key] };
+  }),
 );
 
 async function showEditPopup(pokemon) {
@@ -672,6 +700,36 @@ const canDragPokemon = computed(() => {
   );
 });
 const { draggingIndex, lineStyle, startDrag } = useBoxRowDrag(movePokemon);
+
+// 行の高さは他のセルに合わせ、折り返したアイコンの幅だけを先頭列に確保する。
+const actionObserver = new ResizeObserver((entries) => {
+  const widths = entries.map(({ target }) => target.scrollWidth);
+  entries.forEach(({ target }, i) => {
+    (target as HTMLElement).style.setProperty('--actions-width', `${widths[i]}px`);
+  });
+});
+// 行の高さが変わらない場合も、表示するアイコンが変わったときだけ幅を測り直す。
+const actionLayout = computed(() => {
+  const { actions } = features.value.columns;
+  return visibleBoxInfo.value.length
+    ? [...Object.values(actions), canDragPokemon.value].join()
+    : null;
+});
+const vStackActions = {
+  mounted(el: HTMLElement, { value }: { value: string | null }) {
+    if (value) actionObserver.observe(el);
+  },
+  updated(el: HTMLElement, { value, oldValue }: { value: string | null; oldValue: string | null }) {
+    if (value === oldValue) return;
+    actionObserver.unobserve(el);
+    if (value) actionObserver.observe(el);
+    else el.style.removeProperty('--actions-width');
+  },
+  unmounted(el: HTMLElement) {
+    actionObserver.unobserve(el);
+  },
+};
+onBeforeUnmount(() => actionObserver.disconnect());
 
 function movePokemon(index: number, offset: number) {
   const targetIndex = index + offset;
@@ -725,10 +783,10 @@ function deletePokemon(index) {
   }
 }
 
-async function toggleFix(data, newValue) {
-  if (data.box.useMint) return;
-  let pokemon = PokemonBox.list[data.box.index];
-  if (newValue !== undefined) pokemon.fix = newValue;
+function toggleFix(data: SimulatedPokemon & { fix?: number | null }, reset = false) {
+  if (!data.box || data.box.useMint) return;
+  const pokemon = PokemonBox.list[data.box.index];
+  if (reset) pokemon.fix = null;
   else if (pokemon.fix == null) pokemon.fix = 1;
   else if (pokemon.fix == 1) pokemon.fix = -1;
   else if (pokemon.fix == -1) pokemon.fix = null;
@@ -744,17 +802,47 @@ function updateGrowthInfo(data) {
   processSimulatedPokemonList();
 }
 
-const selectedPokemonList = computed(() =>
-  simulatedPokemonList.value.filter((x) => x.selected && !x.box?.favorite && !x.box?.useMint),
-);
-function deleteSelectedPokemon() {
-  if (selectedPokemonList.value.length) {
-    if (confirm(`選択したポケモンを削除します。よろしいですか？`)) {
-      PokemonBox.delete(...selectedPokemonList.value.map((pokemon) => pokemon.box.index));
-      createPokemonList();
-    }
+// 進化先別の行が複数選択されても、元の個体は一度だけ削除する。
+const selectedBoxIndexes = computed(() => {
+  const indexes = new Set<number>();
+  for (const { selected, box } of simulatedPokemonList.value) {
+    if (selected && box && !box.favorite && !box.useMint) indexes.add(box.index);
+  }
+  return indexes;
+});
+
+function clearSelection() {
+  for (const pokemon of simulatedPokemonList.value) {
+    if (pokemon.selected) pokemon.selected = false;
   }
 }
+
+function deleteSelectedPokemon() {
+  const indexes = selectedBoxIndexes.value;
+  if (
+    !indexes.size ||
+    !confirm(`選択したポケモン(${indexes.size}匹)を削除します。よろしいですか？`)
+  )
+    return;
+  PokemonBox.delete(...indexes);
+  clearSelection();
+  createPokemonList();
+}
+
+// ドラッグ中の案内だけを選択バーの上に配置する。
+const selectionBarHeight = ref(0);
+const selectionBarObserver = new ResizeObserver(([entry]) => {
+  selectionBarHeight.value = entry.target.getBoundingClientRect().height;
+});
+function observeSelectionBar(el: Element) {
+  selectionBarObserver.disconnect();
+  selectionBarObserver.observe(el);
+}
+function releaseSelectionBar() {
+  selectionBarObserver.disconnect();
+  selectionBarHeight.value = 0;
+}
+onBeforeUnmount(() => selectionBarObserver.disconnect());
 
 function toggleFavorite(data: SimulatedPokemon) {
   if (data.box?.useMint) return;
@@ -778,9 +866,16 @@ function toggleFavorite(data: SimulatedPokemon) {
           <tr>
             <th>サブスキル名省略</th>
             <td>
-              <InputCheckbox v-model="displayConfig.pokemonList.subSkillShort"
-                >サブスキル名省略</InputCheckbox
-              >
+              <div class="flex-row-start-center flex-wrap gap-10px">
+                <InputRadio
+                  v-for="(label, level) in ['省略なし', '省略Lv1', '省略Lv2']"
+                  :key="level"
+                  v-model="displayConfig.pokemonList.subSkillShort"
+                  :value="level"
+                >
+                  {{ label }}
+                </InputRadio>
+              </div>
             </td>
           </tr>
           <tr>
@@ -828,10 +923,10 @@ function toggleFavorite(data: SimulatedPokemon) {
             />
             <div class="flex-row-start-center flex-wrap gap-5px">
               <SettingButton @click="showDisplayPresets">
-                <template #label>プリセットを管理</template>
+                <template #label>プリセット管理</template>
               </SettingButton>
               <SettingButton @click="showDisplaySettings">
-                <template #label>表示をカスタマイズ</template>
+                <template #label>表示カスタマイズ</template>
               </SettingButton>
             </div>
           </div>
@@ -842,22 +937,10 @@ function toggleFavorite(data: SimulatedPokemon) {
           <div>
             <InputText
               type="text"
-              class="w-200px"
+              class="w-150px"
               v-model="boxTable.keyword"
-              placeholder="名前、食材名、スキル名など"
+              placeholder="名前、食材、スキル名等"
             />
-          </div>
-        </div>
-
-        <div>
-          <label>ボックス整理</label>
-          <div class="flex-row-start-center flex-wrap gap-10px">
-            <FormButton
-              class="important"
-              @click="deleteSelectedPokemon"
-              :disabled="selectedPokemonList.length == 0"
-              >選択したポケモン({{ selectedPokemonList.length }}匹)を削除</FormButton
-            >
           </div>
         </div>
 
@@ -865,10 +948,10 @@ function toggleFavorite(data: SimulatedPokemon) {
           <label>アメブースト</label>
           <div class="flex-row-start-center flex-wrap gap-10px">
             <div>
-              EXP倍率&nbsp;<InputNumber class="w-50px" v-model="features.boostMultiply" /> 倍
+              EXP ×&nbsp;<InputNumber class="w-40px" v-model="features.boostMultiply" /> 倍
             </div>
             <div>
-              かけら倍率&nbsp;<InputNumber class="w-50px" v-model="features.boostShard" /> 倍
+              かけら ×&nbsp;<InputNumber class="w-40px" v-model="features.boostShard" /> 倍
             </div>
           </div>
         </div>
@@ -919,7 +1002,13 @@ function toggleFavorite(data: SimulatedPokemon) {
           </template>
           <template #edit="{ data, isFiltered }">
             <span v-if="data.box?.useMint" hidden :data-box-index="data.box.index"></span>
-            <div v-else class="flex-row-start-center gap-3px" :data-box-index="data.box.index">
+            <div
+              v-else
+              v-stack-actions="actionLayout && actionLayout + isFiltered"
+              :class="visibleBoxInfo.length ? 'stacked-actions' : 'flex-row-start-center'"
+              class="pokemon-actions gap-3px"
+              :data-box-index="data.box.index"
+            >
               <FormButton
                 v-if="canDragPokemon && !isFiltered"
                 class="pokemon-drag-handle"
@@ -936,85 +1025,64 @@ function toggleFavorite(data: SimulatedPokemon) {
                   <path :d="mdiDrag" />
                 </svg>
               </FormButton>
-              <InputCheckbox
-                v-model="data.selected"
-                v-if="features.columns.actions.select"
-                class="mr-5px"
-                readonly
-                :disabled="data.box?.favorite || data.box?.useMint"
-              ></InputCheckbox>
-              <svg
+              <div v-if="features.columns.actions.select">
+                <InputCheckbox v-model="data.selected" readonly :disabled="data.box.favorite" />
+              </div>
+              <FormButton
                 v-if="features.columns.actions.edit"
-                viewBox="0 0 100 100"
-                width="16"
+                type="button"
+                title="編集"
+                aria-label="編集"
                 @click.stop="showEditPopup(data)"
               >
-                <path
-                  d="M0,100 L0,80 L60,20 L80,40 L20,100z M65,15 L80,0 L100,20 L85,35z"
-                  fill="#888"
-                />
-              </svg>
-              <svg
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path :d="mdiPencil" />
+                </svg>
+              </FormButton>
+              <FormButton
                 v-if="features.columns.actions.delete"
-                class="mobile-hidden-action"
-                viewBox="0 0 100 100"
-                width="14"
+                type="button"
+                title="削除"
+                aria-label="削除"
+                :disabled="data.box.favorite"
                 @click.stop="deletePokemon(data.box.index)"
               >
-                <path
-                  d="M10,30 L10,15 L40,15 L40,0 L60,0 L60,15 L90,15 L90,30z M30,100 L20,40 L80,40 L70,100"
-                  :fill="data.box.favorite ? '#CCC' : '#888'"
-                />
-              </svg>
-              <div
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path :d="mdiDelete" />
+                </svg>
+              </FormButton>
+              <FormButton
                 v-if="features.columns.actions.fix"
-                class="mobile-hidden-action"
+                type="button"
                 title="チームのシミュレーションで固定・除外する設定"
+                :aria-label="
+                  data.box.fix === 1
+                    ? '固定中：除外する'
+                    : data.box.fix === -1
+                      ? '除外中：解除する'
+                      : '固定する'
+                "
+                :class="{ included: data.box.fix === 1, excluded: data.box.fix === -1 }"
+                @click.stop="toggleFix(data)"
+                @contextmenu.prevent="toggleFix(data, true)"
               >
-                <!-- Font Awesome Free 6.5.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2024 Fonticons, Inc. -->
-                <svg
-                  v-if="data.box?.fix == null"
-                  viewBox="0 -110 640 640"
-                  width="16"
-                  @click.stop="toggleFix(data)"
-                  @contextmenu.prevent="toggleFix(data, null)"
-                >
-                  <path
-                    d="M96 128a128 128 0 1 1 256 0A128 128 0 1 1 96 128zM0 482.3C0 383.8 79.8 304 178.3 304h91.4C368.2 304 448 383.8 448 482.3c0 16.4-13.3 29.7-29.7 29.7H29.7C13.3 512 0 498.7 0 482.3zM504 312V248H440c-13.3 0-24-10.7-24-24s10.7-24 24-24h64V136c0-13.3 10.7-24 24-24s24 10.7 24 24v64h64c13.3 0 24 10.7 24 24s-10.7 24-24 24H552v64c0 13.3-10.7 24-24 24s-24-10.7-24-24z"
-                    fill="#888"
-                  />
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path :d="data.box.fix === -1 ? mdiAccountMinus : mdiAccountPlus" />
                 </svg>
-                <svg
-                  v-if="data.box?.fix == 1"
-                  viewBox="0 -110 640 640"
-                  width="16"
-                  @click.stop="toggleFix(data)"
-                  @contextmenu.prevent="toggleFix(data, null)"
-                >
-                  <path
-                    d="M96 128a128 128 0 1 1 256 0A128 128 0 1 1 96 128zM0 482.3C0 383.8 79.8 304 178.3 304h91.4C368.2 304 448 383.8 448 482.3c0 16.4-13.3 29.7-29.7 29.7H29.7C13.3 512 0 498.7 0 482.3zM504 312V248H440c-13.3 0-24-10.7-24-24s10.7-24 24-24h64V136c0-13.3 10.7-24 24-24s24 10.7 24 24v64h64c13.3 0 24 10.7 24 24s-10.7 24-24 24H552v64c0 13.3-10.7 24-24 24s-24-10.7-24-24z"
-                    fill="#6C4"
-                  />
-                </svg>
-                <svg
-                  v-if="data.box?.fix == -1"
-                  viewBox="0 -110 640 640"
-                  width="16"
-                  @click.stop="toggleFix(data)"
-                  @contextmenu.prevent="toggleFix(data, null)"
-                >
-                  <path
-                    d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L353.3 251.6C407.9 237 448 187.2 448 128C448 57.3 390.7 0 320 0C250.2 0 193.5 55.8 192 125.2L38.8 5.1zM264.3 304.3C170.5 309.4 96 387.2 96 482.3c0 16.4 13.3 29.7 29.7 29.7H514.3c3.9 0 7.6-.7 11-2.1l-261-205.6z"
-                    fill="#E40"
-                  />
-                </svg>
-              </div>
-              <StarIcon
-                v-if="features.columns.actions.favorite && !data.box?.useMint"
+              </FormButton>
+              <FormButton
+                v-if="features.columns.actions.favorite"
+                type="button"
+                title="お気に入り"
+                aria-label="お気に入り"
+                :aria-pressed="!!data.box.favorite"
+                :class="{ favorite: data.box.favorite }"
                 @click.stop="toggleFavorite(data)"
-                class="fs-14px"
-                :style="{ color: data.box?.favorite ? '#FFD700' : '#888' }"
-              />
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path :d="mdiStar" />
+                </svg>
+              </FormButton>
             </div>
           </template>
 
@@ -1068,44 +1136,63 @@ function toggleFavorite(data: SimulatedPokemon) {
             {{ data.box.index + 1 }}
           </template>
 
-          <template #name="{ data }">
-            <NameLabel :pokemon="data" :memoHidden="isBoxColumnVisible(features.columns, 'memo')" />
-          </template>
-
           <template #lv="{ data }">
             <LvLabel :pokemon="data" />
           </template>
 
-          <template #foodNameList="{ data }">
-            <div class="flex-row-center-center gap-2px">
-              <div
-                v-for="(food, i) of data.box.foodList"
-                class="food"
-                :class="{
-                  disabled: i >= data.foodList.length,
-                  error:
-                    food?.length && data.base.foodNumListMap[food]?.[i] == null && food != null,
-                }"
-              >
-                <template v-if="food">
-                  <img :src="Food.map[food].img" />
-                  <div class="num">{{ data.base.foodNumListMap[food]?.[i] }}</div>
-                </template>
-              </div>
+          <template #boxInfo="{ data, column }">
+            <div
+              v-if="
+                column.key === 'boxInfo' &&
+                (column.fields.includes('index') ||
+                  column.fields.includes('name') ||
+                  column.fields.includes('lv'))
+              "
+              class="box-info-heading"
+            >
+              <span v-if="column.fields.includes('index')">{{ data.box.index + 1 }}. </span>
+              <NameLabel v-if="column.fields.includes('name')" :pokemon="data" memoHidden />
+              <span v-if="column.fields.includes('lv')">{{ ` (Lv${data.lv})` }}</span>
             </div>
+            <template v-for="field in column.fields" :key="field">
+              <NameLabel
+                v-if="column.key === 'name'"
+                :pokemon="data"
+                :memoHidden="isBoxColumnVisible(features.columns, 'memo')"
+              />
+              <span v-else-if="field === 'memo' && data.box.memo" class="box-memo">{{
+                data.box.memo
+              }}</span>
+              <div v-else-if="field === 'foodNameList'" class="flex-row-center-center gap-2px">
+                <div
+                  v-for="(food, i) of data.box.foodList"
+                  class="food"
+                  :class="{
+                    disabled: i >= data.foodList.length,
+                    error:
+                      food?.length && data.base.foodNumListMap[food]?.[i] == null && food != null,
+                  }"
+                >
+                  <template v-if="food">
+                    <img :src="Food.map[food].img" />
+                    <div class="num">{{ data.base.foodNumListMap[food]?.[i] }}</div>
+                  </template>
+                </div>
+              </div>
+              <SubSkillLabelList
+                v-else-if="field === 'subSkill'"
+                class="sub-skill-list"
+                :pokemon="data"
+              />
+              <template v-else-if="field === 'natureName'">
+                <span v-if="data.box?.useMint">🌿</span>
+                <NatureInfo v-else :nature="data.nature" />
+              </template>
+            </template>
           </template>
 
           <template #skillLv="{ data }">
             <SkillLvLabel :pokemon="data" />
-          </template>
-
-          <template #subSkill="{ data }">
-            <SubSkillLabelList class="sub-skill-list" :pokemon="data" />
-          </template>
-
-          <template #natureName="{ data }">
-            <template v-if="data.box?.useMint">🌿</template>
-            <NatureInfo v-else :nature="data.nature" />
           </template>
 
           <template #evaluate="{ data, column }">
@@ -1201,7 +1288,11 @@ function toggleFavorite(data: SimulatedPokemon) {
         <Teleport to="body">
           <template v-if="draggingIndex !== null">
             <div v-if="lineStyle" class="pokemon-drop-line" :style="lineStyle"></div>
-            <div class="pokemon-drag-guide" role="status">
+            <div
+              class="pokemon-drag-guide"
+              role="status"
+              :style="{ bottom: `${selectionBarHeight + 8}px` }"
+            >
               No.{{ draggingIndex + 1 }} を移動中　ページ番号に重ねてページ切り替え
             </div>
           </template>
@@ -1237,6 +1328,24 @@ function toggleFavorite(data: SimulatedPokemon) {
         <FormButton @click="showTsvPopup">TSVインポート/エクスポート</FormButton>
       </div>
     </div>
+
+    <Transition
+      name="selection-bar"
+      @enter="observeSelectionBar"
+      @after-leave="releaseSelectionBar"
+    >
+      <div
+        v-if="isShowPokemonList && selectedBoxIndexes.size"
+        class="selection-bar flex-row-center-center flex-wrap gap-10px"
+        role="group"
+        aria-label="選択したポケモンの操作"
+      >
+        <FormButton @click="clearSelection">選択解除</FormButton>
+        <FormButton class="important" @click="deleteSelectedPokemon">
+          選択したポケモン({{ selectedBoxIndexes.size }}匹)を削除
+        </FormButton>
+      </div>
+    </Transition>
 
     <template v-if="boxView == 'summary'">
       <div class="pokemon-list mt-5px cleaning-detail-summary">
@@ -1330,6 +1439,33 @@ function toggleFavorite(data: SimulatedPokemon) {
 </template>
 
 <style lang="scss" scoped>
+.selection-bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 4;
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--color-line);
+  background: var(--color-surface);
+
+  &-enter-active,
+  &-leave-active {
+    transition: transform 0.2s ease;
+  }
+
+  &-leave-active {
+    pointer-events: none;
+  }
+
+  &-enter-from,
+  &-leave-to {
+    transform: translateY(100%);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
 .pokemon-drop-line,
 .pokemon-drag-guide {
   position: fixed;
@@ -1342,7 +1478,6 @@ function toggleFavorite(data: SimulatedPokemon) {
 }
 .pokemon-drag-guide {
   right: 8px;
-  bottom: 8px;
   max-width: calc(100vw - 40px);
   padding: 6px 10px;
   border-radius: 6px;
@@ -1350,27 +1485,6 @@ function toggleFavorite(data: SimulatedPokemon) {
   color: white;
   font-size: 12px;
 }
-.pokemon-drag-handle {
-  display: flex;
-  padding: 0;
-  border: none;
-  color: var(--color-primary);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-
-  &,
-  &:hover:not(:disabled) {
-    background: transparent;
-    box-shadow: none;
-    transform: none;
-  }
-  svg {
-    width: 24px;
-    height: 24px;
-  }
-}
-
 .page {
   display: flex;
   flex-direction: column;
@@ -1410,6 +1524,94 @@ function toggleFavorite(data: SimulatedPokemon) {
     .shiny {
       font-weight: bold;
       color: #e52;
+    }
+
+    :deep(td.number:has(> .stacked-actions)) {
+      justify-content: center;
+    }
+
+    .pokemon-actions {
+      --action-size: 20px;
+
+      > * {
+        display: grid;
+        place-items: center;
+        width: var(--action-size);
+        height: var(--action-size);
+        flex: none;
+      }
+
+      .form-button > svg {
+        width: var(--action-size);
+        height: var(--action-size);
+      }
+
+      .form-button {
+        padding: 0;
+        border: none;
+        color: var(--color-muted);
+
+        &,
+        &:hover:not(:disabled) {
+          background: transparent;
+          box-shadow: none;
+          transform: none;
+        }
+
+        &:disabled {
+          opacity: 0.4;
+        }
+        &.included {
+          color: var(--color-mint);
+        }
+        &.excluded {
+          color: var(--color-danger-strong);
+        }
+        &.favorite {
+          color: #ffd700;
+        }
+        &.pokemon-drag-handle {
+          color: var(--color-primary);
+          cursor: grab;
+          touch-action: none;
+          user-select: none;
+        }
+      }
+
+      &.stacked-actions {
+        display: flex;
+        flex-flow: column wrap;
+        justify-content: center;
+        align-items: center;
+        align-content: flex-start;
+        width: var(--action-size);
+        margin-right: calc(var(--actions-width, var(--action-size)) - var(--action-size));
+        height: 0;
+        min-height: max(var(--action-size), 100%);
+        flex: none;
+      }
+    }
+
+    :deep(td.box-info-column) {
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 3px;
+      width: 10em;
+      min-width: min-content;
+      overflow-wrap: anywhere;
+
+      .box-info-heading {
+        white-space: nowrap;
+      }
+
+      .sub-skill-list {
+        max-width: 100%;
+      }
+
+      .box-memo {
+        white-space: pre-wrap;
+      }
     }
 
     .food {

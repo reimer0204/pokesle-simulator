@@ -102,6 +102,7 @@ interface SubSkillType {
   name: string;
   rarity: number;
   short: string;
+  short2: string;
   katakana: string;
   next: string | null;
   inputSort: number;

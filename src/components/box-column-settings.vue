@@ -3,6 +3,7 @@ import { mdiDrag } from '@mdi/js';
 import {
   boxActionLabels,
   boxColumnGroups,
+  boxInfoFields,
   getBoxColumnGroup,
   isBoxColumnVisible,
   orderBoxColumns,
@@ -26,9 +27,12 @@ const groups = computed(() =>
     .map((id) => ({
       id,
       label: boxColumnGroups.find(([key]) => key === id)?.[1] ?? id,
-      columns: props.columns.filter(
-        (column) => column.key !== 'edit' && getBoxColumnGroup(column.key) === id,
-      ),
+      columns:
+        id === 'boxInfo'
+          ? boxInfoFields
+          : props.columns.filter(
+              (column) => column.key !== 'edit' && getBoxColumnGroup(column.key) === id,
+            ),
     }))
     .filter((group) => group.columns.length)
     .map((group) => ({
@@ -113,6 +117,7 @@ function reset() {
   emit('update:settings', resetBoxColumnSettings());
 }
 function columnLabel(column: BoxColumn) {
+  if (column.key === 'foodNameList') return '食材構成';
   return column.key === 'edit' ? '先頭列' : (column.name ?? column.key).replace(/\n/g, '');
 }
 </script>
@@ -141,15 +146,14 @@ function columnLabel(column: BoxColumn) {
         </option>
         <option
           v-if="
-            settings.fixedThrough &&
-            !visibleColumns.some((column) => column.key === settings.fixedThrough)
+            fixedThroughInput && !visibleColumns.some((column) => column.key === fixedThroughInput)
           "
-          :value="settings.fixedThrough"
+          :value="fixedThroughInput"
         >
           {{
             columnLabel(
-              columns.find((column) => column.key === settings.fixedThrough) ?? {
-                key: settings.fixedThrough,
+              orderedColumns.find((column) => column.key === fixedThroughInput) ?? {
+                key: fixedThroughInput,
               },
             )
           }}まで固定（非表示）

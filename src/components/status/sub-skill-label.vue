@@ -1,14 +1,17 @@
 <script setup>
-import SubSkill from '../../data/sub-skill';
-
 const props = defineProps({
   subSkill: { required: true },
-  short: { type: Boolean, default: false },
+  short: { type: [Boolean, Number], default: false },
   silverSeed: { type: Boolean, default: false },
   fix: { type: Boolean, default: false },
 })
 
 const subSkill = computed(() => props.subSkill);
+const label = computed(() => {
+  if (!subSkill.value) return '-';
+  if (props.short === 2) return subSkill.value.short2;
+  return props.short ? subSkill.value.short : subSkill.value.name;
+});
 
 </script>
 
@@ -18,11 +21,12 @@ const subSkill = computed(() => props.subSkill);
       `sub-skill-${subSkill?.rarity ?? 1}`,
       {
         short: props.short,
+        compact: props.short === 2,
         fix: props.fix,
       }
     ]"
   >
-    {{ subSkill ? (props.short ? subSkill?.short : subSkill?.name) : '-' }}
+    {{ label }}
     <img v-if="props.silverSeed" src="../../img/sub-skill-seed.png" />
   </div>
 </template>
@@ -43,6 +47,10 @@ const subSkill = computed(() => props.subSkill);
   &.short {
     width: 5em;
     padding: 2px 0;
+  }
+
+  &.compact {
+    width: 3.5em;
   }
 
   &.disabled {

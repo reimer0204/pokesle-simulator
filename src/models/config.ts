@@ -40,6 +40,8 @@ let config = reactive({
 
 function migrateConfig(cookieConfig: any) {
   const savedConfigVersion = Number(cookieConfig.v) || 0;
+  // 廃止したEXメインきのみは、現行版で保存し直した設定にも残っている。
+  delete cookieConfig.simulation?.fieldExMainBerry;
   migrateFieldSettings(cookieConfig);
   if (cookieConfig.selectEvaluate?.silverSeedUse != null) {
     cookieConfig.selectEvaluate.silverSeed = Object.fromEntries(
@@ -56,6 +58,9 @@ function migrateConfig(cookieConfig: any) {
       : 0;
   }
   cookieConfig.pokemonList ??= {};
+  if (typeof cookieConfig.pokemonList.subSkillShort === 'boolean') {
+    cookieConfig.pokemonList.subSkillShort = Number(cookieConfig.pokemonList.subSkillShort);
+  }
   cookieConfig.pokemonList.displayPresets = normalizeBoxDisplayPresets(
     cookieConfig.pokemonList.displayPresets,
     cookieConfig,
