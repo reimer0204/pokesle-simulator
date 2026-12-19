@@ -22,7 +22,9 @@ function load(path, dependencies = {}, globals = {}) {
   return exports;
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const helper = load('../src/models/simulation/special-pokemon-evaluate.ts');
+const helper = load('../src/models/simulation/special-pokemon-evaluate.ts', {
+  '../../data/nature': load('../src/data/nature.ts'),
+});
 const names = ['とくせんエッグ', 'ふといながねぎ', 'おいしいシッポ'];
 function createBase(name, no, kaihou = true) {
   return {

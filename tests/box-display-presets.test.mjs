@@ -158,16 +158,22 @@ test('一覧・サマリーのソートと各絞り込みを独立してコピ�
   table.keyword = '食材 OR おてボ';
   table.seed = 'イーブイ';
   table.filters = { lv: { min: 10, max: 60 }, berryName: ['オレン', 'モモン'] };
+  table.filters.hitCheckList = { checklist: false, shiny: true };
+  table.filters.natureName = ['すなお', 'いじっぱり'];
   model.addBoxDisplayPreset(state, '複製');
   const copy = model.getSelectedBoxDisplayPreset(state).settings.table;
   copy.sort[0].direction = 1;
   copy.filters.berryName.pop();
   copy.filters.lv.min = 20;
+  copy.filters.hitCheckList.shiny = false;
+  copy.filters.natureName.pop();
   copy.seed = null;
   copy.pokemon = 'ブースター';
   assert.equal(table.sort[0].direction, -1);
   assert.equal(table.filters.berryName.length, 2);
   assert.equal(table.filters.lv.min, 10);
+  assert.equal(table.filters.hitCheckList.shiny, true);
+  assert.equal(table.filters.natureName.length, 2);
   assert.deepEqual(plain(model.normalizeBoxDisplayPresets(plain(state))), plain(state));
 });
 

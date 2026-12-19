@@ -103,6 +103,7 @@ const defaultConfig = {
       nextExp: 17,
       memo: 18,
       favorite: 19,
+      candyBoostTarget: 20,
     },
     gs: {
       url: null,
@@ -200,6 +201,11 @@ const defaultConfig = {
   },
 
   teamSimulation: {
+    dailyEnergy: 0,
+    scoreWeights: { energy: 1, cooking: 1, shard: 20, candy: 200 },
+    searchMode: 'auto',
+    searchPrecision: 'standard',
+    refineCooking: false,
     maxRankBerry: 5,
     maxRankFood: 10,
     maxRankNotSupport: 20,
@@ -226,6 +232,7 @@ const defaultConfig = {
       detail: false,
       food: false,
     },
+    // 従来の端末別設定を引き継ぎ、すべてのAndroid読取ボタンに共用する。
     showFoodBagPhoneCapture: false,
   },
 

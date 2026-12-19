@@ -91,13 +91,7 @@ async function simulation() {
 
   asyncWatcher.run(async (progressCounter) => {
     const subProgressCounters = progressCounter.split(...new Array(enableCookingTypes.value.length).fill(1))
-    let customConfig = JSON.parse(JSON.stringify({
-      ...config,
-      teamSimulation: {
-        ...config.teamSimulation,
-        beforeEnergy: 0,
-      },
-    }))
+    const customConfig = config.clone()
     const result = {
       teamList: [],
       // cookingTypeList: enableCookingTypes.value,
@@ -206,6 +200,7 @@ async function simulation() {
           (i) => {
             return {
               type: 'simulate',
+              foodPreparation: true,
               targetNum,
               pickup,
               pattern: combinationWorkerParameterList[i].sum,

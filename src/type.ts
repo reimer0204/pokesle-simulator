@@ -122,6 +122,7 @@ interface PokemonBoxType {
   nextExp?: number;
   memo?: string;
   favorite?: boolean;
+  candyBoostTarget?: boolean;
   useMint?: boolean;
   index: number;
 }
@@ -272,6 +273,7 @@ interface SimulatedPokemon extends FoodNames {
   supportEnergyPerDay: number;
   supportShardPerDay: number;
   shard: number;
+  skillCandy: number;
 
   // 個体から算出できる結果
   berryNum: number;

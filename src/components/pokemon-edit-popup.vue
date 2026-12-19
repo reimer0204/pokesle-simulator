@@ -1194,7 +1194,7 @@ const candyInfo = computed(() => {
         {{ androidReadStatus }}
       </div>
       <div class="edit-pokemon-footer flex-row-start-center gap-10px">
-        <SettingButton @click="readAndroidPokemon">
+        <SettingButton v-if="config.teamSimulation.showFoodBagPhoneCapture" @click="readAndroidPokemon">
           <template #label>Android端末からまとめて取得</template>
         </SettingButton>
         <FormButton v-if="props.index != null" class="important" @click="deletePokemon"

@@ -13,12 +13,19 @@ const draft = ref(null);
 const position = ref({});
 const selected = computed(() => new Set(draft.value ?? []));
 const validRange = computed(() => draft.value?.min <= draft.value?.max);
+const flagOptions = [
+  { value: 'all', label: 'すべて' },
+  { value: true, label: '該当' },
+  { value: false, label: '非該当' },
+];
 
 function updatePosition() {
   if (!open.value || !anchor.value) return;
   const rect = anchor.value.getBoundingClientRect();
+  const width = Math.min(props.column.filter.width ?? 280, window.innerWidth - 16);
   position.value = {
-    left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 296))}px`,
+    width: `${width}px`,
+    left: `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`,
     top: `${rect.bottom + 4}px`,
     maxHeight: `${Math.max(0, window.innerHeight - rect.bottom - 12)}px`,
   };
@@ -29,10 +36,14 @@ async function toggle() {
     open.value = false;
     return;
   }
-  draft.value =
-    props.column.filter.type === 'range'
-      ? { min: props.column.filter.min, max: props.column.filter.max, ...props.modelValue }
-      : [...(props.modelValue ?? [])];
+  const filter = props.column.filter;
+  if (filter.type === 'range') {
+    draft.value = { min: filter.min, max: filter.max, ...props.modelValue };
+  } else if (filter.type === 'flags') {
+    draft.value = { ...props.modelValue };
+  } else {
+    draft.value = [...(props.modelValue ?? [])];
+  }
   open.value = true;
   updatePosition();
   await nextTick();
@@ -45,14 +56,15 @@ function toggleOption(value, checked) {
 
 function apply() {
   const filter = props.column.filter;
-  const value =
-    filter.type === 'range'
-      ? draft.value.min === filter.min && draft.value.max === filter.max
-        ? null
-        : { ...draft.value }
-      : draft.value.length
-        ? [...draft.value]
-        : null;
+  let value = null;
+  if (filter.type === 'range') {
+    if (draft.value.min !== filter.min || draft.value.max !== filter.max) value = { ...draft.value };
+  } else if (filter.type === 'flags') {
+    const entries = Object.entries(draft.value).filter(([, flag]) => typeof flag === 'boolean');
+    if (entries.length) value = Object.fromEntries(entries);
+  } else if (draft.value.length) {
+    value = [...draft.value];
+  }
   emit('update:modelValue', value);
   close();
 }
@@ -147,6 +159,30 @@ onBeforeUnmount(() => {
         </label>
         <span v-if="!validRange" class="range-error">最小値は最大値以下にしてください。</span>
       </template>
+      <template v-else-if="column.filter.type === 'flags'">
+        <div
+          v-for="field in column.filter.fields"
+          :key="field.key"
+          role="radiogroup"
+          :aria-label="field.label"
+        >
+          <b>{{ field.label }}</b>
+          <div class="flex-row-start-center flex-wrap gap-10px mt-5px">
+            <InputRadio
+              v-for="option in flagOptions"
+              :key="option.label"
+              :model-value="draft[field.key] ?? 'all'"
+              :value="option.value"
+              role="radio"
+              :aria-checked="(draft[field.key] ?? 'all') === option.value"
+              tabindex="0"
+              @update:model-value="draft[field.key] = $event"
+              @keydown.space.prevent="draft[field.key] = option.value"
+            >{{ option.label }}</InputRadio>
+          </div>
+        </div>
+      </template>
+      <component v-else-if="column.filter.editor" :is="column.filter.editor" v-model="draft" />
       <div v-else class="filter-options">
         <InputCheckbox
           v-for="option in column.filter.options"
@@ -224,7 +260,6 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 100;
   box-sizing: border-box;
-  width: min(280px, calc(100vw - 16px));
   overflow: auto;
   display: flex;
   flex-direction: column;

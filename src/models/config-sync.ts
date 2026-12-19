@@ -16,6 +16,7 @@ export const LOCAL_CONFIG_PATHS = [
 
 const META = '__config_meta__';
 const CHUNK_SIZE = 20000;
+export const BOX_SHEET_COLUMNS = 21;
 
 export function getSyncConfig(config: any) {
   const result = JSON.parse(JSON.stringify(config));
@@ -67,7 +68,7 @@ export function createConfigRows(config: any): string[][] {
     // GASによる数式・数値への解釈を避けるため、各セルに固定の接頭辞を付ける。
     ...chunks.map((chunk, index) => [`__config_${index}__`, `json:${chunk}`]),
   ];
-  return rows.map((row) => [...row, ...Array(18).fill('')]);
+  return rows.map((row) => [...row, ...Array(BOX_SHEET_COLUMNS - row.length).fill('')]);
 }
 
 export function readConfigRows(rows: unknown[][]): any | null {

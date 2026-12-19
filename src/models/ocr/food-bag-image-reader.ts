@@ -103,7 +103,7 @@ function selectFoodNumber(sourceNum: number | null | undefined, croppedNum: numb
     : croppedNum;
 }
 
-function levenshteinDistance(left: string, right: string) {
+export function levenshteinDistance(left: string, right: string) {
   const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
 
   for(let leftIndex = 0; leftIndex < left.length; leftIndex++) {
@@ -272,20 +272,24 @@ function findFoodNumber(nameLine: FoodNameLine, numberLineList: OcrLine[]) {
     })[0]?.num ?? null;
 }
 
+export async function createBagWorker(onProgress?: (status: string, progress: number) => void) {
+  const ocrAssetPath = new URL(`${import.meta.env.BASE_URL}ocr`, window.location.origin).href.replace(/\/$/, '');
+  return Tesseract.createWorker('jpn', Tesseract.OEM.LSTM_ONLY, {
+    workerPath: `${ocrAssetPath}/worker.min.js`,
+    corePath: `${ocrAssetPath}/tesseract-core-lstm.wasm.js`,
+    langPath: ocrAssetPath,
+    gzip: false,
+    logger: message => onProgress?.(message.status, message.progress),
+  });
+}
+
 export default class FoodBagImageReader {
   #worker: Tesseract.Worker | null = null;
 
   async #getWorker(onProgress?: (status: string, progress: number) => void) {
     if (this.#worker) return this.#worker;
 
-    const ocrAssetPath = new URL(`${import.meta.env.BASE_URL}ocr`, window.location.origin).href.replace(/\/$/, '');
-    this.#worker = await Tesseract.createWorker('jpn', Tesseract.OEM.LSTM_ONLY, {
-      workerPath: `${ocrAssetPath}/worker.min.js`,
-      corePath: `${ocrAssetPath}/tesseract-core-lstm.wasm.js`,
-      langPath: ocrAssetPath,
-      gzip: false,
-      logger: message => onProgress?.(message.status, message.progress),
-    });
+    this.#worker = await createBagWorker(onProgress);
     await this.#worker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT });
     return this.#worker;
   }

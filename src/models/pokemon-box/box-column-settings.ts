@@ -1,3 +1,19 @@
+import type { SimulatedPokemon } from '@/type';
+
+export const cleaningNotesColumn = {
+  key: 'hitCheckList',
+  name: '整理備考',
+  type: Number,
+  convert: (row: SimulatedPokemon) => row.hitCheckList?.length ?? 0,
+  filter: {
+    type: 'flags',
+    fields: [
+      { key: 'checklist', label: 'チェックリスト', test: (_: SimulatedPokemon, count: number) => count > 0 },
+      { key: 'shiny', label: '色違い', test: (row: SimulatedPokemon) => !!row.box?.shiny },
+    ],
+  },
+};
+
 export const boxColumnGroups = [
   ['pokedex', '図鑑番号'],
   ['index', 'No'],
@@ -53,6 +69,7 @@ export const candyColumnKeys = [
   'candy',
   'training',
   'nextExp',
+  'candyBoostTarget',
   'normalCandyNum',
   'normalCandyShard',
   'boostCandyNum',
@@ -150,6 +167,7 @@ export function createBoxColumnSettings(features: any = {}, legacy: any = {}): B
   for (const key of legacy.sortableTable?.pokemonList2?.hiddenColumn ?? []) {
     if (typeof key === 'string') visibility[key] = false;
   }
+  visibility.candyBoostTarget ??= visibility.normalCandyNum ?? groupVisibility.candy;
   return {
     actions: {
       select: true,
@@ -206,6 +224,9 @@ export function normalizeBoxColumnSettings(value: any, features: any = {}, legac
     }
   }
   result.groupVisibility.boxInfo ??= false;
+  if (typeof value.visibility?.candyBoostTarget !== 'boolean') {
+    result.visibility.candyBoostTarget = isBoxColumnVisible(result, 'normalCandyNum');
+  }
   return result;
 }
 
@@ -257,7 +278,7 @@ export function setBoxColumnGroupVisible(
 export function resetBoxColumnSettings(): BoxColumnSettings {
   return {
     actions: { select: true, edit: true, delete: true, fix: true, favorite: true },
-    visibility: {},
+    visibility: { candyBoostTarget: true },
     groupVisibility: { boxInfo: true },
     groupOrder: boxColumnGroups.map(([key]) => key),
     fixedThrough: 'name',

@@ -5,7 +5,7 @@ type BagFrame = {
 };
 
 // タブの選択線と固定フッターの間だけがスクロールする。
-export function findFoodViewport(canvas: HTMLCanvasElement): BagFrame | null {
+export function findFoodViewport(canvas: HTMLCanvasElement, candy = false): BagFrame | null {
   const { width, height } = canvas;
   const context = canvas.getContext('2d')!;
   const { data } = context.getImageData(0, 0, width, height);
@@ -14,9 +14,10 @@ export function findFoodViewport(canvas: HTMLCanvasElement): BagFrame | null {
     return data[index] >= minRed && data[index + 1] >= 130 && data[index + 2] <= maxBlue;
   };
 
+  const tab = candy ? [0.68, 0.78, 0.86, 0.94] : [0.05, 0.12, 0.22, 0.32];
   let top = 0;
   for (let y = Math.floor(height * 0.13); y < height * 0.46; y++) {
-    if ([0.05, 0.12, 0.22, 0.32].every((x) => orange(x, y, 245, 40))) top = y + 1;
+    if (tab.every((x) => orange(x, y, 245, 40))) top = y + 1;
   }
   if (!top) return null;
 
@@ -36,7 +37,7 @@ export function foodScrollDistance(previous: BagFrame, next: BagFrame) {
     Math.abs(previous.top - next.top) > 3 ||
     Math.abs(previous.bottom - next.bottom) > 3
   )
-    throw new Error('食材バッグの表示位置が変わりました。');
+    throw new Error('バッグの表示位置が変わりました。');
 
   const top = Math.max(previous.top, next.top);
   const rows = Math.min(previous.bottom, next.bottom) - top;
@@ -93,7 +94,7 @@ export function foodScrollDistance(previous: BagFrame, next: BagFrame) {
   return bestShift;
 }
 
-export async function joinFoodFrames(frames: { frame: BagFrame; offset: number }[]) {
+export async function joinFoodFrames(frames: { frame: BagFrame; offset: number }[], candy = false) {
   const { width, height } = frames[0].frame.canvas;
   const last = frames[frames.length - 1];
   const canvas = document.createElement('canvas');
@@ -111,9 +112,47 @@ export async function joinFoodFrames(frames: { frame: BagFrame; offset: number }
     context.drawImage(frame.canvas, 0, start - offset, width, size, 0, start, width, size);
     start = end;
   });
+  if (candy) {
+    // 右端のスクロールつまみで隠れた部分は、重複する前後のフレームから補う。
+    const left = Math.floor(width * 0.89);
+    const margin = Math.ceil(width * 0.065);
+    for (const { frame, offset } of frames) {
+      const { top, bottom } = frame;
+      const strip = frame.canvas
+        .getContext('2d')!
+        .getImageData(left, top, width - left, bottom - top);
+      let begin = top + margin;
+      const copy = (end: number) => {
+        if (end > begin)
+          context.drawImage(
+            frame.canvas,
+            left,
+            begin,
+            strip.width,
+            end - begin,
+            left,
+            begin + offset,
+            strip.width,
+            end - begin,
+          );
+      };
+      for (let y = top; y < bottom; y++) {
+        // つまみの橙色の上下矢印は個数表示の右外側にある。
+        for (let x = Math.floor(width * 0.95); x < width; x++) {
+          const i = ((y - top) * strip.width + x - left) * 4;
+          if (strip.data[i] > 245 && strip.data[i + 1] < 200 && strip.data[i + 2] < 90) {
+            copy(y - margin);
+            begin = y + margin;
+            break;
+          }
+        }
+      }
+      copy(bottom - margin);
+    }
+  }
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) =>
-      blob ? resolve(blob) : reject(new Error('食材バッグの画像を合成できませんでした。')),
+      blob ? resolve(blob) : reject(new Error('バッグの画像を合成できませんでした。')),
     );
   });
 }

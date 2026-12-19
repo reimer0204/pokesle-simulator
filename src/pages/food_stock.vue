@@ -7,10 +7,13 @@ import SettingList from '../components/util/setting-list.vue';
 import { Cooking, Food } from '../data/food_and_cooking.ts';
 import { AsyncWatcher } from '../models/async-watcher.js';
 import config from '../models/config.ts';
+import { useFoodBagReader } from '../models/ocr/use-food-bag-reader';
 import MultiWorker from '../models/multi-worker.js';
 import Popup from '../models/popup/popup.ts';
 import FoodStockWorker from '../models/simulation/food-stock-worker?worker';
 import type { CookingTypeName, FoodName } from '../type.ts';
+
+const { foodBagBusy, captureFoodBagFromPhone } = useFoodBagReader();
 
 type FoodNumMap = Partial<Record<FoodName, number>>;
 type CookingPlan = { cookingList: { name: string, num: number, foodNumMap: FoodNumMap, energy: number }[], energy: number };
@@ -175,7 +178,17 @@ async function calculate() {
                 <td class="text-align-right">{{ Math.round(threeTypeGeometricMean).toLocaleString() }}</td>
               </tr>
               <tr>
-                <th colspan="3">所持食材</th>
+                <th colspan="3">
+                  <div class="flex-row-start-center flex-wrap gap-5px">
+                    所持食材
+                    <FormButton
+                      v-if="config.teamSimulation.showFoodBagPhoneCapture"
+                      type="button"
+                      :disabled="foodBagBusy"
+                      @click="captureFoodBagFromPhone"
+                    >スマホから読取</FormButton>
+                  </div>
+                </th>
                 <td v-for="food in Food.list" :key="food.name">
                   <InputNumber
                     v-if="!config.foodUnlimited"
@@ -218,6 +231,10 @@ async function calculate() {
             </ResultSummaryCard>
 
             <ResultSummaryCard class="mobile-summary" title="準備食材量" :summary="`3種類の相乗平均：${Math.round(threeTypeGeometricMean).toLocaleString()}`" />
+            <div v-if="config.teamSimulation.showFoodBagPhoneCapture" class="flex-row-start-center flex-wrap gap-5px">
+              <h2>所持食材</h2>
+              <FormButton type="button" :disabled="foodBagBusy" @click="captureFoodBagFromPhone">スマホから読取</FormButton>
+            </div>
             <DesignTable class="compact-food-table">
               <colgroup><col><col style="width: 52px"><col style="width: 64px"><col style="width: 52px"></colgroup>
               <thead><tr><th>食材</th><th>必要</th><th>所持</th><th>差分</th></tr></thead>

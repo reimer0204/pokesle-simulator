@@ -174,7 +174,8 @@ async function deserialize(source: string, context: string, config: any, length:
 }
 
 function snapshot(list: any[]) {
-  return list.map(({ original, ...box }) => box);
+  // アメブ集計の対象変更は個体の評価に影響しない。
+  return list.map(({ original, candyBoostTarget, ...box }) => box);
 }
 
 export async function callWithEvaluateCache(

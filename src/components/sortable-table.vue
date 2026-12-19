@@ -143,6 +143,11 @@ const filteredDataList = computed(() => convertedDataList.value.filter(data => {
       return typeof value === 'number' && Number.isFinite(value)
         && value >= filter.min && value <= filter.max;
     }
+    if (column.filter.type === 'flags') {
+      return column.filter.fields.every(({ key, test }) =>
+        filter[key] == null || test(data.$original, value) === filter[key],
+      );
+    }
     return filter.includes(value);
   });
 }));

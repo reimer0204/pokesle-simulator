@@ -123,6 +123,7 @@ test('他画面の通常計算ではキャッシュを参照・更新せず、�
   assert.equal(requests.at(-1).cacheEvaluation, undefined);
   assert.equal(requests.at(-1).evaluateResults, undefined);
 
+  Box._list[0].candyBoostTarget = true;
   await Box.simulation(Box.list, worker, source, config, progress, false, false, {
     useEvaluateCache: true,
   });

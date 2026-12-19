@@ -4,6 +4,7 @@ import Pokemon from '../../data/pokemon';
 import Exp from '../../data/exp.ts';
 import Skill from '../../data/skill';
 import { Food, Cooking } from '../../data/food_and_cooking';
+import { getMewCandy } from './skills/skill-candy';
 import Nature from '../../data/nature';
 import Field, { type ExBuff, type FieldItem } from '../../data/field.ts';
 import SubSkill from '../../data/sub-skill';
@@ -203,6 +204,7 @@ class PokemonSimulator {
       supportEnergyPerDay: 0,
       supportShardPerDay: 0,
       shard: 0,
+      skillCandy: 0,
       berryNum: 0,
       berryEnergy: 0,
       bEpH: 0,
@@ -1075,6 +1077,7 @@ class PokemonSimulator {
     // スキルエナジー/日
     pokemon.skillEnergy = 0;
     pokemon.shard = 0;
+    pokemon.skillCandy = getMewCandy(pokemon.base.no, pokemon.skillPerDay);
     pokemon.skillEnergyMap = {};
 
     let totalCookingPowerUpEffect = 0;

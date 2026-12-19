@@ -50,6 +50,8 @@
 - `SortableTable` の `setting.hiddenColumn` は外部の表示設定・プリセットで切り替えた場合も内部へ反映します。画面側で表示設定を管理する場合は同じモデルへ集約し、ヘッダー編集との二重管理を避けます。
 - `SortableTable` の標準数値表示は、小数桁数ごとに `Intl.NumberFormat` を表内で再利用し、セルごとのフォーマッター生成を避けます。既存の `toFixed` → `Number` による丸め順序と表示桁数は維持します。
 - 列フィルタは `SortableTable` の列定義に `filter: { type: 'range', min, max, step? }` または `filter: { type: 'select', options: [{ value, label?, ... }] }` を指定します。`convert` 後の列値を対象に、範囲は両端を含み、列間はAND・選択肢間はORでソート・ページ送りの前に絞り込みます。選択肢の表示は `filter.<templateまたはkey>` スロット（`option`、`column`）で注入できます。編集中は反映せず決定で確定し、クリアで即時解除します。条件は通常は表内の一時状態とし、保存する画面では `update:filters` で確定・解除後の条件を保存し、表の生成時に `initialFilters` で復元する。セルスロットの `isFiltered` は並替操作等の表示制御に使用します。
+- 真偽の条件を組み合わせる列には `filter: { type: 'flags', fields: [{ key, label, test }] }` を指定します。各条件の `test(元の行, convert後の列値)` は真偽値を返します。「すべて」は保存せず、「該当」（true）と「非該当」（false）を指定した条件だけをANDで適用します。
+- 複数選択で専用の入力UIが必要な場合は `type: 'select'` の `options` の代わりに `editor: markRaw(コンポーネント)` と必要に応じて `width`（px）を指定します。入力UIは選択値の配列を `v-model` で受け渡し、決定とクリアは共通の列フィルタで処理します。
 - ポップアップは原則として `Popup.show(Component, props)` を使い、結果が必要なら返されるPromiseを `await` します。
 - UI文言とドメインコメントは、既存画面に合わせて日本語を基本とします。
 - 閉じる操作のある情報通知には `BaseAlert` の `closable` を指定し、親が `@close` で表示状態を更新します。条件の解除など操作に意味がある場合は `close-label` で明示します。

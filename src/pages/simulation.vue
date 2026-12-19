@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { mdiShareVariant } from '@mdi/js';
-import { getFieldSetting, getResearchShardToEnergy } from '../models/field-setting';
+import type { SimulatedPokemon } from '@/type';
+import { searchPresets, searchTeams, useFullSearch } from '../models/simulation/team-search';
+import { calculateTeamScore } from '../models/simulation/team-score';
+import { getFieldSetting } from '../models/field-setting';
 import BaseAlert from '../components/alert/base-alert.vue';
 import CommonSetting from '../components/common-setting.vue';
 import EditPokemonPopup from '../components/pokemon-edit-popup.vue';
-import FoodBagReadPopup from '../components/food-bag-read-popup.vue';
-import { captureAndroidFoodBag } from '../models/ocr/android-food-bag-reader';
+import { useFoodBagReader } from '../models/ocr/use-food-bag-reader';
 import NatureInfo from '../components/status/nature-info.vue';
 import AsyncWatcherArea from '../components/util/async-watcher-area.vue';
 import SettingList from '../components/util/setting-list.vue';
@@ -58,10 +60,23 @@ const targetDay = ref(
 const targetHour = ref(24);
 const initialCookingChange = ref(0);
 const initialCookingPowerUp = ref(0);
-const beforeEnergy = ref(0);
+const cookingMode = computed({
+  // 旧モード2もカンストした料理を除外していた。
+  get: () => (config.simulation.mode === 2 ? 1 : config.simulation.mode),
+  set: (value: number) => {
+    config.simulation.mode = value;
+  },
+});
+const scoreFields = [
+  { key: 'energy', label: 'エナジー', percent: true },
+  { key: 'cooking', label: '料理', percent: true },
+  { key: 'shard', label: 'ゆめかけ', percent: false },
+  { key: 'candy', label: 'アメ', percent: false },
+] as const;
+const scoreHelp =
+  'きのみとスキルには「エナジー」の割合を、料理と残り食材には「料理」の割合を掛け、どちらにもフィールドボーナスを適用します。\nさらにスキル・サブスキルで増えたゆめのかけらと、スキルで獲得するアメの期待値に、それぞれ指定した点数を掛けて加算します。\n通常のリサーチ報酬は加点しません。';
 const foodBagImageInput = ref<{ click: () => void } | null>(null);
-const foodBagBusy = ref(false);
-let closeFoodBagPopup: (() => void) | undefined;
+const { foodBagBusy, readFoodBagImage, captureFoodBagFromPhone } = useFoodBagReader(simulation);
 
 const loadedPokemonBoxList = ref(PokemonBox.list);
 
@@ -71,91 +86,6 @@ function resetFoodQuantities() {
 
 function selectFoodBagImage() {
   foodBagImageInput.value?.click();
-}
-
-async function readFoodBagImageSource(image: Blob) {
-  // OCRライブラリは読み取り時だけ読み込む。
-  const { default: FoodBagImageReader } = await import('@/models/ocr/food-bag-image-reader');
-  const reader = new FoodBagImageReader();
-  try {
-    return await reader.read(image);
-  } finally {
-    await reader.terminate();
-  }
-}
-
-async function readFoodBag(
-  getImage: (
-    signal: AbortSignal,
-    onStatus: (message: string) => void,
-    onFailedFrame: (image: Blob) => void,
-  ) => Promise<Blob>,
-  message: string,
-) {
-  if (foodBagBusy.value) return;
-
-  const state = reactive({ message, detail: '', imageUrl: '', error: '' });
-  const popup = Popup.show(FoodBagReadPopup, { state });
-  const controller = new AbortController();
-  foodBagBusy.value = true;
-  closeFoodBagPopup = () => {
-    if (controller.signal.aborted) return;
-    controller.abort();
-    popup.popup.close();
-  };
-  void popup.then(() => {
-    controller.abort();
-    if (state.imageUrl) URL.revokeObjectURL(state.imageUrl);
-    closeFoodBagPopup = undefined;
-    foodBagBusy.value = false;
-  });
-
-  try {
-    const image = await getImage(
-      controller.signal,
-      (detail) => {
-        state.detail = detail;
-      },
-      (frame) => {
-        state.imageUrl = URL.createObjectURL(frame);
-      },
-    );
-    if (controller.signal.aborted) return;
-    state.imageUrl = URL.createObjectURL(image);
-    state.message = 'スクリーンショットから食材数を取得しています';
-    state.detail = '';
-
-    const result = await readFoodBagImageSource(image);
-    if (controller.signal.aborted) return;
-    if (result.foodList.length === 0) {
-      throw new Error('スクリーンショットから食材数を読み取れませんでした。');
-    }
-    const foodNumMap = new Map(result.foodList.map((food) => [food.name, food.num]));
-    for (const food of Food.list) config.foodDefaultNum[food.name] = foodNumMap.get(food.name) ?? 0;
-    config.foodUnlimited = false;
-    closeFoodBagPopup?.();
-    simulation();
-  } catch (exception) {
-    if (controller.signal.aborted) return;
-    console.error(exception);
-    state.error =
-      (exception instanceof Error ? exception.message : String(exception ?? '')) ||
-      '食材バッグのスクショを読み取れませんでした。';
-  }
-}
-
-async function readFoodBagImage(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const image = input.files?.[0];
-  // 同じ画像を選び直した場合にもchangeが発火するよう、処理開始後に選択内容をクリアする。
-  input.value = '';
-  if (!image) return;
-
-  await readFoodBag(async () => image, 'スクリーンショットから食材数を取得しています');
-}
-
-function captureFoodBagFromPhone() {
-  return readFoodBag(captureAndroidFoodBag, 'スマートフォンからスクリーンショットを取得しています');
 }
 
 const filterResult = computed(() =>
@@ -346,7 +276,6 @@ function getHelpSpeedFormula(pokemon, simulationConfig) {
 const pokemonMultiWorker = new MultiWorker(PokemonListSimulator, config.workerNum);
 const teamMultiWorker = new MultiWorker(TeamSimulator, config.workerNum);
 onBeforeUnmount(() => {
-  closeFoodBagPopup?.();
   pokemonMultiWorker.close();
   teamMultiWorker.close();
 });
@@ -363,35 +292,103 @@ async function pokemonAboutScoreSimulation(customConfig, progressCounter) {
   );
 }
 
+async function automaticSearch(
+  customConfig: typeof config,
+  fixed: SimulatedPokemon[],
+  candidates: SimulatedPokemon[],
+  pickup: number,
+  progress: { set: (value: number) => void; setName: (name: string) => void },
+) {
+  const settings = customConfig.teamSimulation;
+  const recipes = Cooking.evaluateLvList(customConfig)
+    .filter(
+      (c) =>
+        c.enable &&
+        c.foodNum > 0 &&
+        (!customConfig.simulation.cookingType || c.type === customConfig.simulation.cookingType),
+    )
+    .sort((a, b) => b.fixEnergy - a.fixEnergy);
+  const initial = {
+    type: 'simulate',
+    search: true,
+    pickup,
+    config: customConfig,
+    fixedPokemonList: fixed,
+    targetPokemonList: JSON.parse(JSON.stringify(candidates)),
+    boxPokemonList: JSON.parse(JSON.stringify(loadedPokemonBoxList.value)),
+  };
+  let initialized = false;
+  async function runBatch(indices: Uint32Array, finish: boolean) {
+    const count = indices.length / pickup;
+    const results = await teamMultiWorker.call(null, (i: number, threads: number) => ({
+      ...(initialized ? { type: 'searchBatch' } : initial),
+      finish,
+      indices: indices.slice(
+        Math.floor((count * i) / threads) * pickup,
+        Math.floor((count * (i + 1)) / threads) * pickup,
+      ),
+    }));
+    initialized = true;
+    return results;
+  }
+  progress.setName(
+    useFullSearch(candidates.length, pickup, settings)
+      ? '全候補を総当たりしています'
+      : '自動探索しています',
+  );
+  const winners = await searchTeams(
+    {
+      settings,
+      candidates,
+      fixed,
+      recipes,
+      stock: customConfig.foodDefaultNum,
+      potSize: customConfig.simulation.potSize,
+      campTicket: customConfig.simulation.campTicket,
+    },
+    async (indices) => {
+      const scores = new Float64Array(indices.length / pickup);
+      let offset = 0;
+      for (const batch of await runBatch(indices, false)) {
+        scores.set(batch, offset);
+        offset += batch.length;
+      }
+      return scores;
+    },
+    (value) => progress.set(value * 0.98),
+  );
+
+  if (!initialized) return [];
+  // 同じ個体の固定パターンも含め、表示に必要な上位だけ詳細を作り直す。
+  if (settings.refineCooking) progress.setName('上位編成の料理を再検討しています');
+  const results: SimulationResult['teamList'][] = await runBatch(
+    Uint32Array.from(winners.flat()),
+    true,
+  );
+  progress.set(1);
+  return results
+    .flat()
+    .sort((a, b) => b.score - a.score)
+    .slice(0, settings.resultNum);
+}
+
 async function simulation() {
   asyncWatcher.run(async (progressCounter) => {
     let [stepA, stepC] = progressCounter.split(1, 8);
 
-    let customConfig = JSON.parse(
-      JSON.stringify({
-        ...config,
-        teamSimulation: {
-          ...config.teamSimulation,
-          beforeEnergy: beforeEnergy.value,
-        },
-      }),
+    const customConfig = config.clone();
+    const weights = customConfig.teamSimulation.scoreWeights;
+    customConfig.teamSimulation.resultNum = Math.max(
+      1,
+      customConfig.teamSimulation.resultNum ?? 10,
     );
+    customConfig.simulation.shardWeight = 0;
 
     if (config.foodUnlimited) {
       customConfig.foodDefaultNum = Object.fromEntries(Food.list.map((food) => [food.name, 9999]));
     }
 
-    if (config.simulation.mode == 2) {
-      customConfig.simulation.berryEnergyWeight = 0;
-      customConfig.simulation.skillEnergyIgnore = 0;
-      customConfig.simulation.shardWeight = 0;
-    }
-
     if (targetDay.value != -1) {
-      customConfig.simulation.shardToEnergy = getResearchShardToEnergy(
-        customConfig,
-        7 - targetDay.value,
-      );
       customConfig.teamSimulation.day = targetDay.value;
       customConfig.teamSimulation.timeLength =
         targetHour.value != 24 ? targetHour.value / 24 : null;
@@ -399,110 +396,143 @@ async function simulation() {
     customConfig.teamSimulation.initialCookingChange = initialCookingChange.value / 100;
     customConfig.teamSimulation.initialCookingPowerUp = initialCookingPowerUp.value;
 
-    let pokemonList = await pokemonAboutScoreSimulation(customConfig, stepA);
+    const pokemonList: SimulatedPokemon[] = await pokemonAboutScoreSimulation(customConfig, stepA);
+    const fieldBonus = getFieldSetting(customConfig).bonus;
+    // 候補選定時は食材の概算値を料理分として評価し、編成後に実際の料理で再計算する。
+    for (const pokemon of pokemonList) {
+      pokemon.tmpScore = calculateTeamScore(
+        weights,
+        pokemon.bEpD + pokemon.skillEnergyPerDay,
+        pokemon.fEpD,
+        fieldBonus,
+        pokemon.shard,
+        pokemon.skillCandy,
+      );
+      pokemon.score = calculateTeamScore(
+        weights,
+        pokemon.bEpD + pokemon.skillEnergyPerDay + pokemon.supportEnergyPerDay,
+        pokemon.fEpD,
+        fieldBonus,
+        pokemon.shard + pokemon.supportShardPerDay,
+        pokemon.skillCandy,
+      );
+    }
 
     // 固定のポケモンと推論対象を選ぶ
-    const fixedPokemonList = JSON.parse(JSON.stringify(pokemonList.filter((x) => x.box?.fix == 1)));
+    const fixedPokemonList: SimulatedPokemon[] = JSON.parse(JSON.stringify(pokemonList.filter((x) => x.box?.fix == 1)));
     let filteredTargetPokemonList = pokemonList.filter((x) => x.box?.fix == null);
 
     const pickup = 5 - new Set(fixedPokemonList.map((x) => x.box!.index)).size;
 
-    // スコアの高い上位のみをピックアップ
-    let sortedPokemonList;
-    let targetPokemonList = [];
+    if (pickup < 0 || filteredTargetPokemonList.length < pickup) {
+      setSimulationResult([], customConfig);
+      return;
+    }
 
-    if (config.simulation.mode != 2) {
-      sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.bEpD - a.bEpD);
-      targetPokemonList.push(
-        ...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankBerry),
-      );
-      filteredTargetPokemonList = sortedPokemonList.slice(customConfig.teamSimulation.maxRankBerry);
-
-      sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.fEpD - a.fEpD);
-      targetPokemonList.push(
-        ...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankFood),
-      );
-      filteredTargetPokemonList = sortedPokemonList.slice(customConfig.teamSimulation.maxRankFood);
+    let targetPokemonList: SimulatedPokemon[] = [];
+    if (customConfig.teamSimulation.searchMode !== 'legacy') {
+      if (pickup > 0) {
+        targetPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.score - a.score);
+        const teams = await automaticSearch(customConfig, fixedPokemonList, targetPokemonList, pickup, stepC);
+        setSimulationResult(teams, customConfig);
+        return;
+      }
+      stepC.setName('全候補を総当たりしています');
     } else {
-      sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.fEpD - a.fEpD);
-      targetPokemonList.push(
-        ...sortedPokemonList.slice(
-          0,
+      // スコアの高い上位のみをピックアップ
+      let sortedPokemonList;
+
+      if (weights.energy || !weights.cooking) {
+        sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.bEpD - a.bEpD);
+        targetPokemonList.push(
+          ...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankBerry),
+        );
+        filteredTargetPokemonList = sortedPokemonList.slice(customConfig.teamSimulation.maxRankBerry);
+
+        sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.fEpD - a.fEpD);
+        targetPokemonList.push(
+          ...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankFood),
+        );
+        filteredTargetPokemonList = sortedPokemonList.slice(customConfig.teamSimulation.maxRankFood);
+      } else {
+        sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.fEpD - a.fEpD);
+        targetPokemonList.push(
+          ...sortedPokemonList.slice(
+            0,
+            customConfig.teamSimulation.maxRankFood + customConfig.teamSimulation.maxRankBerry,
+          ),
+        );
+        filteredTargetPokemonList = sortedPokemonList.slice(
           customConfig.teamSimulation.maxRankFood + customConfig.teamSimulation.maxRankBerry,
-        ),
+        );
+      }
+
+      sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.score - a.score);
+      targetPokemonList.push(...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankAll));
+      filteredTargetPokemonList = sortedPokemonList.slice(customConfig.teamSimulation.maxRankAll);
+
+      sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => (b.tmpScore ?? 0) - (a.tmpScore ?? 0));
+      targetPokemonList.push(
+        ...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankNotSupport),
       );
       filteredTargetPokemonList = sortedPokemonList.slice(
-        customConfig.teamSimulation.maxRankFood + customConfig.teamSimulation.maxRankBerry,
+        customConfig.teamSimulation.maxRankNotSupport,
       );
-    }
 
-    sortedPokemonList = filteredTargetPokemonList.toSorted((a, b) => b.score - a.score);
-    targetPokemonList.push(...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankAll));
-    filteredTargetPokemonList = sortedPokemonList.slice(customConfig.teamSimulation.maxRankAll);
-
-    sortedPokemonList = filteredTargetPokemonList.toSorted(
-      (a, b) => b.energyPerDay - a.energyPerDay,
-    );
-    targetPokemonList.push(
-      ...sortedPokemonList.slice(0, customConfig.teamSimulation.maxRankNotSupport),
-    );
-    filteredTargetPokemonList = sortedPokemonList.slice(
-      customConfig.teamSimulation.maxRankNotSupport,
-    );
-
-    let targetNum = targetPokemonList.length;
-
-    // げんき計算のキャッシュを効かせるため、ヒーラー、自身回復、その他の順にソート
-    let healerTargetPokemonList = [];
-    let selfHealerTargetPokemonList = [];
-    let nonHealerTargetPokemonList = [];
-    for (let pokemon of targetPokemonList) {
-      if (pokemon.otherHeal) {
-        healerTargetPokemonList.push(pokemon);
-      } else if (pokemon.selfHeal) {
-        selfHealerTargetPokemonList.push(pokemon);
-      } else {
-        nonHealerTargetPokemonList.push(pokemon);
-      }
-    }
-    targetPokemonList = [
-      ...healerTargetPokemonList,
-      ...selfHealerTargetPokemonList,
-      ...nonHealerTargetPokemonList,
-    ];
-
-    // タイプ指定があるのに対象ポケモンがターゲットに居なければ追加
-    for (let berry of Berry.list) {
-      if (
-        customConfig.teamSimulation.require.typeNum[berry.type] &&
-        !targetPokemonList.some((x) => x.base.type == berry.type)
-      ) {
-        const top = filteredTargetPokemonList.find((x) => x.base.type == berry.type);
-        if (!top) {
-          setSimulationResult([], customConfig);
-          return;
+      // げんき計算のキャッシュを効かせるため、ヒーラー、自身回復、その他の順にソート
+      let healerTargetPokemonList = [];
+      let selfHealerTargetPokemonList = [];
+      let nonHealerTargetPokemonList = [];
+      for (let pokemon of targetPokemonList) {
+        if (pokemon.otherHeal) {
+          healerTargetPokemonList.push(pokemon);
+        } else if (pokemon.selfHeal) {
+          selfHealerTargetPokemonList.push(pokemon);
+        } else {
+          nonHealerTargetPokemonList.push(pokemon);
         }
-        targetPokemonList.push(top);
       }
+      targetPokemonList = [
+        ...healerTargetPokemonList,
+        ...selfHealerTargetPokemonList,
+        ...nonHealerTargetPokemonList,
+      ];
+
+      // タイプ指定があるのに対象ポケモンがターゲットに居なければ追加
+      for (let berry of Berry.list) {
+        if (
+          customConfig.teamSimulation.require.typeNum[berry.type] &&
+          !targetPokemonList.some((x) => x.base.type == berry.type)
+        ) {
+          const top = filteredTargetPokemonList.find((x) => x.base.type == berry.type);
+          if (!top) {
+            setSimulationResult([], customConfig);
+            return;
+          }
+          targetPokemonList.push(top);
+        }
+      }
+
     }
 
+    const targetNum = targetPokemonList.length;
     targetPokemonList = JSON.parse(JSON.stringify(targetPokemonList));
 
     // 組み合わせをワーカースレッドごとに分割
     let combinationWorkerParameterList = new Array(customConfig.workerNum).fill(0).map((x) => ({
       sum: 0,
-      topList: [],
+      topList: [] as number[],
     }));
-    for (let i = 0; i <= targetNum - pickup; i++) {
+    for (let i = 0; i <= (pickup === 0 ? 0 : targetNum - pickup); i++) {
       let combinationSize = 1;
       for (let j = 1; j <= pickup - 1; j++) {
         combinationSize *= targetNum - i - j;
         combinationSize /= j;
       }
 
-      let min = null;
+      let min = combinationWorkerParameterList[0];
       for (let combinationWorkerParameter of combinationWorkerParameterList) {
-        if (min == null || combinationWorkerParameter.sum < min.sum) {
+        if (combinationWorkerParameter.sum < min.sum) {
           min = combinationWorkerParameter;
         }
       }
@@ -511,8 +541,11 @@ async function simulation() {
     }
     targetPokemonList.sort((a, b) => b.score - a.score);
 
-    let bestResult = [];
-    let workerResultList = new Array(customConfig.workerNum).fill(0).map(() => []);
+    let bestResult: { score: number }[] = [];
+    const workerResultList = Array.from(
+      { length: customConfig.workerNum },
+      () => [] as typeof bestResult,
+    );
     await teamMultiWorker.call(
       stepC,
       (i) => {
@@ -537,11 +570,12 @@ async function simulation() {
             .flat(1)
             .sort((a, b) => b.score - a.score)
             .slice(0, customConfig.teamSimulation.resultNum);
-          if (bestResult[0]) {
+          const last = bestResult.at(-1);
+          if (last && bestResult.length === customConfig.teamSimulation.resultNum) {
             for (let worker of workerList) {
               worker.postMessage({
                 type: 'border',
-                border: bestResult[0].score,
+                border: last.score,
               });
             }
           }
@@ -572,7 +606,7 @@ async function showEditPopup(pokemon) {
 <template>
   <div class="page">
     <div class="flex-row-start-start flex-wrap gap-5px">
-      <CommonSetting />
+      <CommonSetting hide-shard-weight />
     </div>
 
     <div class="flex-row-start-start flex-wrap gap-5px mt-5px">
@@ -583,73 +617,111 @@ async function showEditPopup(pokemon) {
 
         <SettingTable>
           <tr>
-            <th rowspan="5">対象ポケモン</th>
-            <th>きのみスコア</th>
+            <th colspan="2">探索方法</th>
             <td>
-              <div>
-                上位
-                <InputNumber
-                  type="number"
-                  v-model="config.teamSimulation.maxRankBerry"
-                  class="w-50px"
-                />
-                匹
-              </div>
+              <InputToggle
+                v-model="config.teamSimulation.searchMode"
+                aria-label="探索方法"
+                wrap
+                :options="[
+                  { value: 'auto', label: '自動探索' },
+                  { value: 'legacy', label: '候補内総当たり（従来方式）' },
+                ]"
+              />
             </td>
           </tr>
-          <tr>
-            <th>食材スコア</th>
+          <tr v-if="config.teamSimulation.searchMode !== 'legacy'">
+            <th colspan="2">探索精度</th>
             <td>
-              <div>
-                上位
-                <InputNumber
-                  type="number"
-                  v-model="config.teamSimulation.maxRankFood"
-                  class="w-50px"
-                />
-                匹
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <th>総合スコア</th>
-            <td>
-              <div>
-                上位
-                <InputNumber
-                  type="number"
-                  v-model="config.teamSimulation.maxRankAll"
-                  class="w-50px"
-                />
-                匹
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <th>サポート抜きスコア</th>
-            <td>
-              <div>
-                上位
-                <InputNumber
-                  type="number"
-                  v-model="config.teamSimulation.maxRankNotSupport"
-                  class="w-50px"
-                />
-                匹
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <td colspan="2">
-              <div class="w-250px">
+              <InputToggle
+                v-model="config.teamSimulation.searchPrecision"
+                aria-label="探索精度"
+                wrap
+                :options="Object.entries(searchPresets).map(([value, { label }]) => ({ value, label }))"
+              />
+              <div class="w-250px flex-column gap-5px mt-5px">
                 <small>
-                  上記設定は重複しては選ばれず、例えばきのみスコアで選ばれたポケモンは後の3つにはヒットしません。<br />
-                  必ず上記設定の合計の数が対象になります。<br />
-                  ヒーラーなどは総合スコアが高く出ますが、ヒーラーばかりを対象にしても良い結果にならないので総合スコアの件数は少なめにした方が良い結果になりやすいです。
+                  組み合わせが少ない場合は全件を調べます。多い場合はメンバーを入れ替えて探索するため、最適な編成を見逃すことがあります。標準以上では2匹同時の入れ替えも試します。
+                </small>
+                <InputCheckbox v-model="config.teamSimulation.refineCooking">
+                  上位編成の料理を再検討
+                </InputCheckbox>
+                <small v-if="config.teamSimulation.refineCooking">
+                  上位100組（表示件数が多い場合はその件数）で、複数の献立を比較します。
                 </small>
               </div>
             </td>
           </tr>
+          <template v-else>
+            <tr>
+              <th rowspan="5">対象ポケモン</th>
+              <th>きのみスコア</th>
+              <td>
+                <div>
+                  上位
+                  <InputNumber
+                    type="number"
+                    v-model="config.teamSimulation.maxRankBerry"
+                    class="w-50px"
+                  />
+                  匹
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th>食材スコア</th>
+              <td>
+                <div>
+                  上位
+                  <InputNumber
+                    type="number"
+                    v-model="config.teamSimulation.maxRankFood"
+                    class="w-50px"
+                  />
+                  匹
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th>総合スコア</th>
+              <td>
+                <div>
+                  上位
+                  <InputNumber
+                    type="number"
+                    v-model="config.teamSimulation.maxRankAll"
+                    class="w-50px"
+                  />
+                  匹
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <th>サポート抜きスコア</th>
+              <td>
+                <div>
+                  上位
+                  <InputNumber
+                    type="number"
+                    v-model="config.teamSimulation.maxRankNotSupport"
+                    class="w-50px"
+                  />
+                  匹
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td colspan="2">
+                <div class="w-250px">
+                  <small>
+                    上記設定は重複しては選ばれず、例えばきのみスコアで選ばれたポケモンは後の3つにはヒットしません。<br />
+                    必ず上記設定の合計の数が対象になります。<br />
+                    ヒーラーなどは総合スコアが高く出ますが、ヒーラーばかりを対象にしても良い結果にならないので総合スコアの件数は少なめにした方が良い結果になりやすいです。
+                  </small>
+                </div>
+              </td>
+            </tr>
+          </template>
           <tr>
             <th colspan="2">結果表示</th>
             <td>
@@ -790,6 +862,28 @@ async function showEditPopup(pokemon) {
 
         <SettingTable>
           <tr>
+            <th>余った食材の評価</th>
+            <td>
+              <div class="flex-row-start-center flex-wrap gap-5px">
+                <InputRadio v-model="config.simulation.remainFoodMode" :value="0"
+                  >隙間に詰める</InputRadio
+                >
+                <InputRadio v-model="config.simulation.remainFoodMode" :value="1"
+                  >割合で換算</InputRadio
+                >
+                <div>
+                  <InputNumber
+                    v-model="config.simulation.remainFoodRate"
+                    percent
+                    class="w-50px"
+                    aria-label="余った食材の評価率"
+                  />
+                  %
+                </div>
+              </div>
+            </td>
+          </tr>
+          <tr>
             <th>エナジー内訳</th>
             <td>
               <InputCheckbox v-model="config.teamSimulation.result.detail"
@@ -803,19 +897,6 @@ async function showEditPopup(pokemon) {
               <InputCheckbox v-model="config.teamSimulation.result.food">食材情報</InputCheckbox>
             </td>
           </tr>
-          <tr>
-            <th>スマホ読取</th>
-            <td>
-              <InputCheckbox v-model="config.teamSimulation.showFoodBagPhoneCapture"
-                >食材数をスマホから読み取るボタンを表示</InputCheckbox
-              >
-              <small
-                >Android端末限定でかつ<a href="android-screenshot-to-clipboard.zip" target="_blank"
-                  >最新版の専用exe</a
-                >の導入、およびChrome/Edgeが必要です</small
-              >
-            </td>
-          </tr>
         </SettingTable>
       </SettingButton>
     </div>
@@ -823,25 +904,32 @@ async function showEditPopup(pokemon) {
     <div class="simulation-content flex-column-start-start w-100 mt-5px gap-5px">
       <SettingList class="align-self-stretch">
         <div>
-          <label>現在のエナジー</label>
-          <div><InputNumber type="number" v-model="beforeEnergy" /></div>
+          <label>
+            日給エナジー（概算）
+            <HelpButton
+              title="日給エナジー（概算）"
+              markdown="前日までの累計を日給×経過日数（月曜0日～日曜6日）で見積もり、サブスキルのリサーチEXPボーナス、ゆめのかけらボーナス計算に使います。"
+            />
+          </label>
+          <div>
+            <InputNumber
+              v-model="config.teamSimulation.dailyEnergy"
+              aria-label="日給エナジー（概算）"
+              min="0"
+              :disabled="targetDay == -1"
+            />
+          </div>
         </div>
 
         <div>
-          <label>曜日</label>
-          <div>
+          <label>曜日・時間</label>
+          <div class="flex-row-start-center gap-5px">
             <InputSelect v-model.number="targetDay">
               <option value="-1">1週間</option>
               <option v-for="(weekday, day) in weekdayList" :key="day" :value="day">
                 {{ weekday }}
               </option>
             </InputSelect>
-          </div>
-        </div>
-
-        <div>
-          <label>時間</label>
-          <div>
             <div>
               <InputNumber
                 v-if="targetDay != -1"
@@ -856,7 +944,7 @@ async function showEditPopup(pokemon) {
                 class="w-40px"
                 disabled
               />
-              時間
+              h
             </div>
           </div>
         </div>
@@ -880,10 +968,7 @@ async function showEditPopup(pokemon) {
                 disabled
                 showSpinner
               />
-              食分
-            </div>
-            <div class="w-150px">
-              <small> 翌朝の料理分も集めておきたい場合は4にしてください </small>
+              食
             </div>
           </div>
         </div>
@@ -908,45 +993,35 @@ async function showEditPopup(pokemon) {
         </div>
 
         <div>
-          <label>余った食材の評価</label>
-          <div>
-            <div>
-              <div class="flex-row-start-start gap-10px">
-                <InputRadio v-model="config.simulation.remainFoodMode" :value="0"
-                  >隙間に詰める</InputRadio
-                >
-                <div class="flex-column-start-start gap-5px">
-                  <InputRadio v-model="config.simulation.remainFoodMode" :value="1"
-                    >以下割合で換算</InputRadio
-                  >
-                  <div class="ml-16px">
-                    <InputNumber
-                      v-model="config.simulation.remainFoodRate"
-                      type="number"
-                      percent
-                      class="w-50px"
-                    />
-                    %
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <label>料理設定</label>
+          <InputToggle
+            v-model="cookingMode"
+            aria-label="料理設定"
+            :options="[
+              { value: 0, label: '全て' },
+              { value: 1, label: 'カンスト除外' },
+            ]"
+          />
         </div>
-
         <div>
-          <label>モード</label>
-          <div>
-            <div class="flex-row gap-10px">
-              <InputRadio v-model="config.simulation.mode" :value="0">通常</InputRadio>
-              <InputRadio v-model="config.simulation.mode" :value="1"
-                >料理育成(カンスト除外のみ)</InputRadio
-              >
-              <InputRadio v-model="config.simulation.mode" :value="2"
-                >料理育成(料理以外無視)</InputRadio
-              >
-            </div>
-            <small> </small>
+          <label>スコア計算 <HelpButton title="スコア計算" :markdown="scoreHelp" /></label>
+          <div class="score-fields">
+            <label
+              v-for="field in scoreFields"
+              :key="field.key"
+              class="score-field flex-row-start-center gap-3px"
+            >
+              <span class="fs-8px">{{ field.label }}</span>
+              <InputNumber
+                v-model="config.teamSimulation.scoreWeights[field.key]"
+                :percent="field.percent"
+                class="w-40px"
+                min="0"
+                step="any"
+                :aria-label="'スコア計算 ' + field.label"
+              />
+              <span v-if="field.percent">%</span>
+            </label>
           </div>
         </div>
       </SettingList>
@@ -956,19 +1031,17 @@ async function showEditPopup(pokemon) {
           <label>所持食材</label>
           <div>
             <div class="default-food-list">
-              <div v-for="food in Food.list" class="flex-row-start-center">
-                <label class="w-80px">{{ food.name }}</label>
-                <label>：</label>
-                <div>
-                  <InputNumber
-                    v-if="!config.foodUnlimited"
-                    type="number"
-                    class="w-40px"
-                    :model-value="config.foodDefaultNum[food.name]"
-                    @update:model-value="config.foodDefaultNum[food.name] = $event ?? 0"
-                  />
-                  <InputNumber v-else type="number" class="w-40px" :model-value="9999" disabled />
-                </div>
+              <div v-for="food in Food.list" :key="food.name" class="flex-row-start-center gap-3px">
+                <label :for="'food-stock-' + food.name" :title="food.name">
+                  <img :src="food.img" :alt="food.name" width="24" height="24" />
+                </label>
+                <InputNumber
+                  :id="'food-stock-' + food.name"
+                  class="w-40px"
+                  :disabled="config.foodUnlimited"
+                  :model-value="config.foodUnlimited ? 9999 : config.foodDefaultNum[food.name]"
+                  @update:model-value="config.foodDefaultNum[food.name] = $event ?? 0"
+                />
               </div>
               <div class="flex-row-start-center flex-wrap gap-5px">
                 <FormButton
@@ -1024,10 +1097,11 @@ async function showEditPopup(pokemon) {
                 <HelpButton
                   class="ml-5px"
                   title="スコア"
-                  markdown="
-                  スコアは「エナジー✕(100% + 追加ゆめのかけら ÷ エナジーによるゆめのかけら ✕ ゆめのかけら評価倍率)」です。
-                  追加ゆめのかけらにはリサーチイベントによる増減分を含み、分母にはイベント適用前のリサーチ分とランク上限時のEXP変換分を使います。
-                "
+                  :markdown="
+                    result.skillCandy == null
+                      ? '旧方式で計算した結果です。再実行すると現在のスコア設定を適用します。'
+                      : scoreHelp
+                  "
                 />
                 <span class="ml-5px mr-5px flex-row-end-stretch gap-5px flex-10">
                   <FormButton
@@ -1141,7 +1215,7 @@ async function showEditPopup(pokemon) {
                       <th
                         class="vertical"
                         :rowspan="
-                          (config.teamSimulation.result.detail ? 13 : 10) +
+                          (config.teamSimulation.result.detail ? 14 : 11) +
                           (simulationResult.simulation.fix &&
                           simulationResult.simulation.fixResourceMode != 0
                             ? 2
@@ -1346,15 +1420,29 @@ async function showEditPopup(pokemon) {
                         }}</template>
                       </td>
                       <td class="text-align-right">
+                        {{ Math.round(result.skillShard + result.bonusShard).toLocaleString() }}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>アメ</th>
+                      <td v-for="pokemon in result.pokemonList" class="text-align-right">
+                        {{ pokemon.skillCandy?.toFixed(2) ?? '–' }}
+                      </td>
+                      <td class="text-align-right">{{ result.skillCandy?.toFixed(2) ?? '–' }}</td>
+                    </tr>
+                    <tr>
+                      <th rowspan="6">エナジー</th>
+                      <th>きのみエナジー</th>
+                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
                         {{
-                          Math.round(
-                            result.pokemonList.reduce((a, pokemon) => a + pokemon.shard, 0),
-                          ).toLocaleString()
+                          result.berryEnergy == null
+                            ? '–'
+                            : Math.round(result.berryEnergy).toLocaleString()
                         }}
                       </td>
                     </tr>
                     <tr>
-                      <th colspan="2">料理</th>
+                      <th>料理</th>
                       <td :colspan="result.pokemonList.length">
                         <template v-if="!config.teamSimulation.result.detail">
                           {{
@@ -1390,14 +1478,27 @@ async function showEditPopup(pokemon) {
                       </td>
                     </tr>
                     <tr>
-                      <th colspan="2">残り食材</th>
+                      <th>残り食材</th>
                       <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ result.remainFoodEnergy?.toFixed(1) }}
+                        {{
+                          result.remainFoodEnergy == null
+                            ? '–'
+                            : Math.round(result.remainFoodEnergy).toLocaleString()
+                        }}
                       </td>
                     </tr>
                     <tr>
-                      <th rowspan="2">エナジー</th>
-                      <th>エナジー</th>
+                      <th>スキルエナジー</th>
+                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                        {{
+                          result.skillEnergy == null
+                            ? '–'
+                            : Math.round(result.skillEnergy).toLocaleString()
+                        }}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>合計</th>
                       <td :colspan="result.pokemonList.length + 1" class="text-align-right">
                         {{ Math.round(result.rawEnergy).toLocaleString() }}
                       </td>
@@ -1435,6 +1536,12 @@ async function showEditPopup(pokemon) {
                       <th>スキル</th>
                       <td :colspan="result.pokemonList.length + 1" class="text-align-right">
                         {{ Math.round(result.skillShard).toLocaleString() }}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th colspan="2">アメ</th>
+                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                        {{ result.skillCandy?.toFixed(2) ?? '–' }}
                       </td>
                     </tr>
                     <tr>
@@ -1480,6 +1587,17 @@ async function showEditPopup(pokemon) {
 </template>
 
 <style lang="scss" scoped>
+.score-fields {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 3px 10px;
+
+  .score-field {
+    font-size: inherit;
+    justify-content: space-between;
+  }
+}
+
 .page {
   display: flex;
   flex-direction: column;
@@ -1501,17 +1619,12 @@ async function showEditPopup(pokemon) {
   .default-food-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 1px 5px;
-    // display: grid;
-    // grid-template-columns: repeat(auto-fill, 100px 1em 50px);
+    gap: 3px 10px;
     align-items: center;
 
-    label {
-      text-align: right;
-    }
-
-    input {
-      margin-right: 10px;
+    img {
+      display: block;
+      object-fit: contain;
     }
   }
 

@@ -20,6 +20,7 @@ import SettingSectionTitle from './design/setting-section-title.vue';
 const props = defineProps({
   fix: { type: Boolean, default: false },
   disableGrowth: { type: Boolean, default: false },
+  hideShardWeight: { type: Boolean, default: false },
   deferCommit: { type: Boolean, default: false },
 });
 
@@ -944,6 +945,19 @@ function resetBerryEnergyRate() {
 
     <SettingTable>
       <tr>
+        <th>スマホ読取</th>
+        <td>
+          <InputCheckbox v-model="config.teamSimulation.showFoodBagPhoneCapture"
+            >Android端末の情報読取り機能をONにする</InputCheckbox
+          >
+          <small
+            >Android端末限定でかつ<a href="android-screenshot-to-clipboard.zip" target="_blank"
+              >最新版の専用exe</a
+            >の導入、およびChrome/Edgeが必要です</small
+          >
+        </td>
+      </tr>
+      <tr>
         <th>
           食材ゲット・食材アシスト評価方法
           <HelpButton
@@ -1030,7 +1044,7 @@ function resetBerryEnergyRate() {
           <small> 0の場合はナイトキャップピカチュウなし </small>
         </td>
       </tr>
-      <tr>
+      <tr v-if="!props.hideShardWeight">
         <th>ゆめのかけら評価</th>
         <td>
           <div>

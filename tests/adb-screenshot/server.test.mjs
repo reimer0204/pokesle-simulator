@@ -187,3 +187,31 @@ test(
     }
   },
 );
+
+test('アメ一覧: 一覧のタップと長押しを拒否し、中央のスクロールは撮影する',
+  { skip: !exe || !adb, timeout: 15000 }, async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pokesle-candy-test-'));
+    const commandLog = join(directory, 'commands.log');
+    const server = launch(['--mode', 'candy-bag', '--port', '23732', '--adb', adb], {
+      POKESLE_TEST_ADB_LOG: commandLog,
+    });
+    try {
+      const { socket, next } = await connect('ws://127.0.0.1:23732/candy-bag');
+      assert.deepEqual(Buffer.from(await next()), png);
+      for (const type of ['tap', 'back']) {
+        socket.send(JSON.stringify({ type, x: 0.5, y: 0.5 }));
+        assert.match(JSON.parse(await next()).message, /許可されていない/);
+      }
+      assert.doesNotMatch(readFileSync(commandLog, 'utf8'), /input (tap|swipe)/);
+      socket.send(JSON.stringify({ type: 'scroll', x: 0.5, y: 0.65, toY: 0.42 }));
+      assert.deepEqual(Buffer.from(await next()), png);
+      assert.match(readFileSync(commandLog, 'utf8'), /then input swipe 2 5 2 3 650/);
+      const exited = once(server.child, 'exit');
+      socket.close();
+      assert.equal((await exited)[0], 0);
+    } finally {
+      server.child.kill();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

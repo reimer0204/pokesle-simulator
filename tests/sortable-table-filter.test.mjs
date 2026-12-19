@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import * as Vue from 'vue';
+import ts from 'typescript';
 import {
   mdiFilterOutline,
   mdiFilterCheck,
@@ -15,11 +16,15 @@ import {
 // 実コンポーネントのsetupを動かし、確定・変換・ソート・ページ送りの連携を検証する。
 function mount(path, input, globals = {}) {
   const { descriptor } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
-  const source = compileScript(descriptor, { id: path })
+  let source = compileScript(descriptor, { id: path })
     .content.replace(/^import [^\n]*\n/gm, '')
     .replace('export default', 'const component =');
+  if (descriptor.scriptSetup.lang === 'ts') {
+    source = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  }
   const component = vm.runInNewContext(`${source}\ncomponent`, {
     ...Vue,
+    _defineComponent: Vue.defineComponent,
     mdiFilterOutline,
     mdiFilterCheck,
     mdiSortReverseVariant,
@@ -212,6 +217,84 @@ test('複数選択は確定時にまとめて通知し、空の選択は解除�
   s.apply();
   assert.equal(updates[1], null);
   editor.unmount();
+});
+
+test('性格の行・列は無補正の選択を維持して4種類を切り替え、単一選択も維持する', async () => {
+  const path = '../src/components/form/nature-select.vue';
+  const editor = mount(path, {
+    modelValue: [],
+    'onUpdate:modelValue': value => { editor.props.modelValue = value; },
+  }, { FormButton: {} });
+  const { rows, columns, toggle, setAll } = editor.state;
+  const neutral = rows.map((row, i) => row.natureList[i]);
+  for (const name of neutral) {
+    toggle([name]);
+    await Vue.nextTick();
+  }
+  for (const [i, row] of rows.entries()) {
+    for (const group of [row.group, columns[i].group]) {
+      assert.equal(group.length, 4);
+      assert.ok(group.every(name => !neutral.includes(name)));
+      toggle([group[0]]);
+      await Vue.nextTick();
+      toggle(group);
+      await Vue.nextTick();
+      assert.deepEqual([...editor.props.modelValue], [...neutral, ...group]);
+      toggle(group);
+      await Vue.nextTick();
+      assert.deepEqual([...editor.props.modelValue], [...neutral]);
+    }
+  }
+  setAll(true);
+  await Vue.nextTick();
+  assert.equal(editor.props.modelValue.length, 25);
+  assert.deepEqual(new Set(editor.props.modelValue), new Set(rows.flatMap(row => row.natureList)));
+  setAll(false);
+  await Vue.nextTick();
+  assert.equal(editor.props.modelValue.length, 0);
+  editor.props.modelValue = 'すなお';
+  await Vue.nextTick();
+  toggle(['いじっぱり']);
+  assert.equal(editor.props.modelValue, 'いじっぱり');
+  editor.unmount();
+});
+
+test('整理備考の全9通りをANDで絞り込み、両方すべてなら解除する', async () => {
+  const exports = {};
+  const path = new URL('../src/models/pokemon-box/box-column-settings.ts', import.meta.url);
+  vm.runInNewContext(ts.transpileModule(readFileSync(path, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, Number });
+  const column = exports.cleaningNotesColumn;
+  const table = mount('../src/components/sortable-table.vue', {
+    columnList: [column],
+    dataList: [
+      { id: 0, box: {} },
+      { id: 1, box: { shiny: true }, hitCheckList: [] },
+      { id: 2, box: { shiny: false }, hitCheckList: ['A'] },
+      { id: 3, box: { shiny: true }, hitCheckList: ['A', 'B'] },
+    ],
+  });
+  const editor = mount('../src/components/table-column-filter.vue', {
+    column,
+    'onUpdate:modelValue': value => table.state.setFilter(column.key, value),
+  });
+  const options = [true, false, 'all'];
+  for (const checklist of options) {
+    for (const shiny of options) {
+      await editor.state.toggle();
+      editor.state.draft.checklist = checklist;
+      editor.state.draft.shiny = shiny;
+      editor.state.apply();
+      const expected = [0, 1, 2, 3].filter(id =>
+        (checklist === 'all' || checklist === (id >= 2)) &&
+        (shiny === 'all' || shiny === (id % 2 === 1)));
+      assert.deepEqual(Array.from(table.state.sortedDataList, row => row.$original.id), expected);
+    }
+  }
+  assert.equal(table.state.filters.hitCheckList, undefined);
+  editor.unmount();
+  table.unmount();
 });
 
 test('保存した列フィルタを初回表示から適用し、解除で初期値を書き換えない', () => {

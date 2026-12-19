@@ -65,7 +65,7 @@ internal static class Program
         ProtocolRegistration.ValidateUri(options.ProtocolUri);
         options = options.WithProtocolOptions();
       }
-      if (options.Mode is "pokemon-quote" or "food-bag") {
+      if (options.Mode is "pokemon-quote" or "food-bag" or "candy-bag") {
         RunScreenshotServer(options).GetAwaiter().GetResult();
         return 0;
       }
@@ -125,7 +125,7 @@ internal static class Program
     app.UseWebSockets();
     var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var connected = 0;
-    var foodBag = options.Mode == "food-bag";
+    var bagMode = options.Mode is "food-bag" or "candy-bag";
     app.Map($"/{options.Mode}", async context => {
       if (!context.WebSockets.IsWebSocketRequest
         || (options.Session is not null && context.Request.Query["session"] != options.Session)) {
@@ -139,7 +139,7 @@ internal static class Program
       try {
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
         Console.WriteLine("ブラウザの接続を確認しました。");
-        var screenshotSize = await SendScreenshot(socket, options, context.RequestAborted, foodBag);
+        var screenshotSize = await SendScreenshot(socket, options, context.RequestAborted, bagMode);
         var buffer = new byte[1024];
         while (socket.State == WebSocketState.Open) {
           var message = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), context.RequestAborted);
@@ -153,11 +153,11 @@ internal static class Program
             break;
           }
           var command = Encoding.UTF8.GetString(buffer, 0, message.Count);
-          if (foodBag && command != "close") {
+          if (bagMode && command != "close") {
             try {
               if (command != "capture") {
                 if (screenshotSize is null) throw new InvalidOperationException("スクリーンショットが未取得です。");
-                await MoveInFoodBag(options, screenshotSize.Value, command, context.RequestAborted);
+                await MoveInBag(options, screenshotSize.Value, command, context.RequestAborted);
               }
               screenshotSize = await SendScreenshot(socket, options, context.RequestAborted, true);
             } catch (Exception exception) when (!context.RequestAborted.IsCancellationRequested) {
@@ -196,12 +196,12 @@ internal static class Program
         Console.Error.WriteLine($"WebSocket接続エラー: {exception.Message}");
       } finally {
         Interlocked.Exchange(ref connected, 0);
-        if (foodBag) finished.TrySetResult();
+        if (bagMode) finished.TrySetResult();
       }
     });
     await app.StartAsync();
     Console.WriteLine($"スクリーンショット取得サーバーを起動しました（127.0.0.1:{options.Port}）。ブラウザの接続を待っています。");
-    if (foodBag) {
+    if (bagMode) {
       var connectionDeadline = Task.Delay(TimeSpan.FromSeconds(65));
       if (await Task.WhenAny(finished.Task, connectionDeadline) == connectionDeadline
         && Volatile.Read(ref connected) != 0) await finished.Task;
@@ -211,7 +211,7 @@ internal static class Program
     await app.StopAsync();
   }
 
-  private static async Task<Size?> SendScreenshot(WebSocket socket, Options options, CancellationToken cancellationToken, bool foodBag = false)
+  private static async Task<Size?> SendScreenshot(WebSocket socket, Options options, CancellationToken cancellationToken, bool bagMode = false)
   {
     byte[] data;
     WebSocketMessageType type;
@@ -220,7 +220,7 @@ internal static class Program
       var config = AppConfig.Load();
       var adbPath = options.AdbPath ?? config.GetAdbPath() ?? FindAdbPath()
         ?? throw new InvalidOperationException("adb.exe が見つかりません。設定ファイルを確認してください。");
-      if (foodBag) await RunInPokemonSleep(adbPath, options.Serial ?? config.Serial, "true", cancellationToken);
+      if (bagMode) await RunInPokemonSleep(adbPath, options.Serial ?? config.Serial, "true", cancellationToken);
       data = await RunAdbCommand(adbPath, options.Serial ?? config.Serial, new[] { "exec-out", "screencap", "-p" }, cancellationToken);
       using var stream = new MemoryStream(data);
       using var image = Image.FromStream(stream);
@@ -235,18 +235,33 @@ internal static class Program
     return size;
   }
 
-  private static async Task MoveInFoodBag(Options options, Size size, string command, CancellationToken cancellationToken)
+  private static async Task MoveInBag(Options options, Size size, string command, CancellationToken cancellationToken)
   {
     using var json = JsonDocument.Parse(command);
     var move = json.RootElement;
     var type = move.GetProperty("type").GetString();
     var x = ReadCoordinate("x", size.Width);
     var y = ReadCoordinate("y", size.Height);
+    // アメ一覧ではメニュー、バッグ、右端のタブへの移動と中央の縦スクロールに限定する。
+    if (options.Mode == "candy-bag") {
+      var px = move.GetProperty("x").GetDouble();
+      var py = move.GetProperty("y").GetDouble();
+      var allowed = type switch {
+        "tap" => (px is >= 0.44 and <= 0.67 && py is >= 0.87 and <= 0.96)
+          || (px is >= 0.24 and <= 0.43 && py is >= 0.65 and <= 0.84)
+          || (px is >= 0.68 and <= 0.93 && py is >= 0.10 and <= 0.30),
+        "scroll" => px == 0.5 && py is >= 0.3 and <= 0.8
+          && move.GetProperty("toY").GetDouble() is >= 0.3 and <= 0.8
+          && Math.Abs(py - move.GetProperty("toY").GetDouble()) >= 0.1,
+        _ => false,
+      };
+      if (!allowed) throw new InvalidOperationException("アメ一覧で許可されていない操作です。");
+    }
     var input = type switch {
       "tap" => $"input tap {x} {y}",
       "back" when x < size.Width / 3 && y > size.Height * 0.68 => $"input swipe {x} {y} {x} {y} 900",
       "scroll" => $"input swipe {x} {y} {x} {ReadCoordinate("toY", size.Height)} 650",
-      _ => throw new InvalidOperationException("食材バッグで使えない操作です。"),
+      _ => throw new InvalidOperationException("バッグで使えない操作です。"),
     };
     var config = AppConfig.Load();
     var adbPath = options.AdbPath ?? config.GetAdbPath() ?? FindAdbPath()
@@ -405,6 +420,7 @@ internal static class Program
              AdbScreenshotClipboard.exe --serial <端末ID> [--adb <adb.exeのパス>]
              AdbScreenshotClipboard.exe --mode pokemon-quote [--port <ポート番号>]
              AdbScreenshotClipboard.exe --mode food-bag [--port <ポート番号>]
+             AdbScreenshotClipboard.exe --mode candy-bag [--port <ポート番号>]
              AdbScreenshotClipboard.exe --install-protocol
              AdbScreenshotClipboard.exe --uninstall-protocol
 
@@ -453,7 +469,7 @@ internal static class Program
       if (installProtocol && uninstallProtocol) {
         throw new ArgumentException("--install-protocol と --uninstall-protocol は同時に指定できません。");
       }
-      if (mode is not (null or "pokemon-quote" or "food-bag")) throw new ArgumentException("不明なmodeです。");
+      if (mode is not (null or "pokemon-quote" or "food-bag" or "candy-bag")) throw new ArgumentException("不明なmodeです。");
       return new Options(serial, adbPath, protocolUri, installProtocol, uninstallProtocol, false, mode, port);
     }
 
@@ -464,7 +480,7 @@ internal static class Program
     {
       var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(ProtocolUri!).Query);
       var mode = query.TryGetValue("mode", out var modeValue) ? modeValue.ToString() : Mode;
-      if (mode is not (null or "pokemon-quote" or "food-bag")) throw new ArgumentException("不明なmodeです。");
+      if (mode is not (null or "pokemon-quote" or "food-bag" or "candy-bag")) throw new ArgumentException("不明なmodeです。");
       return this with {
         Mode = mode,
         Port = query.TryGetValue("port", out var port) ? ParsePort(port.ToString()) : Port,

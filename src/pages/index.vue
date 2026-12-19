@@ -4,9 +4,12 @@ import { useBoxRowDrag } from '@/models/pokemon-box/use-box-row-drag';
 import EditPokemonPopup from '../components/pokemon-edit-popup.vue';
 import GoogleSpreadsheetPopup from '../components/google-spreadsheet-popup.vue';
 import PokemonBoxTsvPopup from '../components/pokemon-box-tsv-popup.vue';
+import ResourceEditPopup from '../components/resource-edit-popup.vue';
 import SelectTableDetailPopup from '../components/evaluate-table-detail-popup.vue';
 import SortableTable from '../components/sortable-table.vue';
 import NatureInfo from '../components/status/nature-info.vue';
+import NatureSelect from '../components/form/nature-select.vue';
+import { markRaw } from 'vue';
 import AsyncWatcherArea from '../components/util/async-watcher-area.vue';
 import Exp from '../data/exp.ts';
 import { Food, Cooking } from '../data/food_and_cooking';
@@ -34,6 +37,7 @@ import BoxDisplayPresetsPopup from '@/components/box-display-presets-popup.vue';
 import { useBoxDisplayPresets } from '@/models/pokemon-box/use-box-display-presets';
 import {
   boxInfoFields,
+  cleaningNotesColumn,
   countFixedBoxColumns,
   hasCandyColumns,
   isBoxColumnVisible,
@@ -73,6 +77,12 @@ const presetOptions = computed(() =>
 function showDisplayPresets() {
   Popup.show(BoxDisplayPresetsPopup, { state: displayPresets.value });
 }
+async function showResourceEditPopup() {
+  const draft = useConfigDraft(config);
+  draft.begin();
+  await Popup.show(ResourceEditPopup, { config: draft.config.value });
+  draft.commit();
+}
 function showDisplaySettings() {
   Popup.show(BoxDisplaySettingsPopup, {
     settings: features.value,
@@ -91,6 +101,7 @@ const pureMint = computed(
 const simulationConfig = computed(() =>
   features.value.disableGrowth ? { ...config.simulation, fix: false } : config.simulation,
 );
+const candyCountFormatter = new Intl.NumberFormat();
 const candyColumnsVisible = computed(() => hasCandyColumns(features.value.columns));
 const fixColumn = computed(() => countFixedBoxColumns(columnList.value, features.value.columns));
 const boxTable = computed(() => features.value.table);
@@ -376,7 +387,7 @@ const candyBoostSummary = computed(() => {
   let candy = 0;
   const includeNormal = config.pokemonList.candyBoostIncludeNormal;
   for (const pokemon of simulatedPokemonList.value) {
-    if (!pokemon.box || pokemon.box.useMint || seen.has(pokemon.box.index)) continue;
+    if (!pokemon.box?.candyBoostTarget || pokemon.box.useMint || seen.has(pokemon.box.index)) continue;
     seen.add(pokemon.box.index);
     // 0個の最適ブーストも計算済みとして扱い、未計算のnullと区別する。
     if (pokemon.bestBoostCandyNum != null) {
@@ -406,6 +417,14 @@ const candyBoostSummary = computed(() => {
   };
 });
 
+function setCandyBoostTarget(index: number, checked: boolean) {
+  PokemonBox.setCandyBoostTarget(index, checked);
+  // 同じ個体から作られた進化先別・ミント後の行も、集計フラグだけ更新する。
+  for (const { box } of simulatedPokemonList.value) {
+    if (box?.index === index) box.candyBoostTarget = checked;
+  }
+}
+
 // 必要アメ数の計算
 function processSimulatedPokemonList() {
   const boxPokemonList = PokemonBox.list;
@@ -415,6 +434,7 @@ function processSimulatedPokemonList() {
     if (!box) continue;
     pokemon.box.training = box.training;
     pokemon.box.nextExp = box.nextExp;
+    pokemon.box.candyBoostTarget = !!box.candyBoostTarget;
     Object.assign(pokemon, Exp.calcRequireInfo(box, pokemon.nature, config));
   }
 }
@@ -486,14 +506,7 @@ const availableColumnList = computed(() => {
     },
   );
 
-  {
-    result.push({
-      key: 'hitCheckList',
-      name: '整理備考',
-      type: Number,
-      convert: (x) => x.hitCheckList?.length ?? 0,
-    });
-  }
+  result.push(cleaningNotesColumn);
 
   {
     result.push({ key: 'memo', name: 'メモ', type: String, convert: (x) => x.box.memo ?? '' });
@@ -507,7 +520,13 @@ const availableColumnList = computed(() => {
     { key: 'foodNameList', name: '食材', type: null, convert: (x) => x.box.foodList },
     { key: 'skillLv', name: 'ｽｷﾙ\nLv', type: null, convert: (x) => x.fixedSkillLv },
     { key: 'subSkill', name: 'サブスキル', type: null, convert: (x) => x.box.subSkillList },
-    { key: 'natureName', name: '性格', type: null, convert: (x) => x.box.nature },
+    {
+      key: 'natureName',
+      name: '性格',
+      type: null,
+      convert: (x) => x.box.nature,
+      filter: { type: 'select', editor: markRaw(NatureSelect), width: 600 },
+    },
     { key: 'score', name: 'スコア', type: Number, fixed: 1 },
   );
 
@@ -565,9 +584,10 @@ const availableColumnList = computed(() => {
       { key: 'candy', name: '所持ｱﾒ', convert: (x) => config.candy.bag[x.base.candyName] },
       { key: 'training', name: '目標Lv', convert: (x) => x?.box.training },
       { key: 'nextExp', name: '次Lv迄\nのExp', convert: (x) => x?.box.nextExp },
-      { key: 'normalCandyNum', name: '通常\nｱﾒ', type: Number },
+      { key: 'candyBoostTarget', name: 'アメブ\n集計対象', convert: (x) => !!x.box?.candyBoostTarget },
+      { key: 'normalCandyNum', name: '通常\nｱﾒ', type: Number, template: 'requiredCandy' },
       { key: 'normalCandyShard', name: '通常\nゆめかけ', type: Number },
-      { key: 'boostCandyNum', name: 'ﾌﾞｰｽﾄ\nｱﾒ', type: Number },
+      { key: 'boostCandyNum', name: 'ﾌﾞｰｽﾄ\nｱﾒ', type: Number, template: 'requiredCandy' },
       { key: 'boostCandyShard', name: 'ﾌﾞｰｽﾄ\nゆめかけ', type: Number },
       { key: 'bestBoostCandyNum', name: '最適\nﾌﾞｰｽﾄ', type: Number },
       { key: 'bestBoostCandyShard', name: '最適ﾌﾞｰｽﾄ\nゆめかけ', type: Number },
@@ -948,11 +968,14 @@ function toggleFavorite(data: SimulatedPokemon) {
           <label>アメブースト</label>
           <div class="flex-row-start-center flex-wrap gap-10px">
             <div>
-              EXP ×&nbsp;<InputNumber class="w-40px" v-model="features.boostMultiply" /> 倍
+              EXP&nbsp;<InputNumber class="w-40px" v-model="features.boostMultiply" /> 倍
             </div>
             <div>
-              かけら ×&nbsp;<InputNumber class="w-40px" v-model="features.boostShard" /> 倍
+              かけら&nbsp;<InputNumber class="w-40px" v-model="features.boostShard" /> 倍
             </div>
+            <SettingButton @click="showResourceEditPopup">
+              <template #label>アメ・ゆめのかけら管理</template>
+            </SettingButton>
           </div>
         </div>
       </SettingList>
@@ -1231,6 +1254,30 @@ function toggleFavorite(data: SimulatedPokemon) {
             />
           </template>
 
+          <template #candyBoostTarget="{ data }">
+            <InputCheckbox
+              v-if="data.box"
+              class="flex-row-center-center"
+              :model-value="!!data.box.candyBoostTarget"
+              role="checkbox"
+              :aria-label="data.box.name + 'のアメブ集計対象'"
+              :aria-checked="!!data.box.candyBoostTarget"
+              tabindex="0"
+              @click.stop
+              @keydown.space.prevent.stop="setCandyBoostTarget(data.box.index, !data.box.candyBoostTarget)"
+              @update:model-value="setCandyBoostTarget(data.box.index, $event)"
+            />
+          </template>
+
+          <template #requiredCandy="{ data, value }">
+            <span
+              v-if="value != null"
+              :class="{ 'candy-shortage': value > (config.candy.bag[data.base.candyName] ?? 0) }"
+            >
+              {{ candyCountFormatter.format(value) }}
+            </span>
+          </template>
+
           <template #training="{ data, column }">
             <InputNumber
               type="number"
@@ -1439,6 +1486,11 @@ function toggleFavorite(data: SimulatedPokemon) {
 </template>
 
 <style lang="scss" scoped>
+.candy-shortage {
+  color: var(--color-danger-strong);
+  font-weight: bold;
+}
+
 .selection-bar {
   position: fixed;
   inset: auto 0 0;

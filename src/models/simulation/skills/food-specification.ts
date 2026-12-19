@@ -1,4 +1,5 @@
 import { PokemonSimulatorMode } from '../pokemon-simulator-mode';
+import { PRESENT_CANDY } from './skill-candy';
 import { Cooking, Food } from '../../../data/food_and_cooking';
 import type {
   SkillSpecification,
@@ -61,6 +62,7 @@ function modes(formula: string, descriptions: Partial<Record<PokemonSimulatorMod
     description: descriptions[mode.id] ?? mode.description,
   }));
 }
+
 export function foodHandlerSpecification(
   effect: number,
   kind: 'present' | 'buildUp' | 'plus' | 'select' | 'allFood',
@@ -142,7 +144,7 @@ export function foodHandlerSpecification(
       {
         id: PokemonSimulatorMode.SELECT,
         label: '厳選計算時',
-        formula: `${isPlus ? '追加食材数 = round(追加効果量 ÷ 第1食材の基礎エナジー) + 6\nスキルの基本評価 = 第1食材の基礎エナジー × 第1食材の最良料理倍率 × 最大レシピLvボーナス × 追加食材数\n' : isPresent ? 'スキルの基本評価 = アメ1個のエナジー × 4\n' : 'スキルの基本評価 = 0\n'}各食材の評価 = 食材エナジー × ((最良料理倍率 × 最大レシピLvボーナス − 1) × 食材ゲット評価率 ÷ 100 + 1)\n${selectFoodFormula}\n${selectResultFormula}`,
+        formula: `${isPlus ? '追加食材数 = round(追加効果量 ÷ 第1食材の基礎エナジー) + 6\nスキルの基本評価 = 第1食材の基礎エナジー × 第1食材の最良料理倍率 × 最大レシピLvボーナス × 追加食材数\n' : isPresent ? 'スキルの基本評価 = アメ1個のエナジー × 4 × 50%\n' : 'スキルの基本評価 = 0\n'}各食材の評価 = 食材エナジー × ((最良料理倍率 × 最大レシピLvボーナス − 1) × 食材ゲット評価率 ÷ 100 + 1)\n${selectFoodFormula}\n${selectResultFormula}`,
         description: foodDescription,
       },
       {
@@ -154,7 +156,7 @@ export function foodHandlerSpecification(
       {
         id: PokemonSimulatorMode.TEAM,
         label: 'チーム計算時',
-        formula: `${isPlus ? 'プラスまたはマイナスが2匹以上なら、追加食材数 = round(追加効果量 ÷ 第1食材の基礎エナジー) + 6 を第1食材へ追加食材数 × 発動回数 × 重み記録する。満たさない場合は記録しない。\n' : 'スキルの基本評価 = 0\n'}日曜準備でなければ、1食材あたりの個数 = 食材獲得数 × 食材イベント補正 ÷ ${foodCountLabel} × 食材ゲット評価率\n評価方式が個数なら個数を記録、それ以外は対象食材の最大評価値合計 × 食材評価倍率 × 1食材あたりの個数を加算\n${shard ? 'きょううん: ゆめのかけら += ゆめのかけら効果量 × 発動回数 × 重み\n' : ''}最終評価 = スキルの基本評価 + 食材獲得後の評価`,
+        formula: `${isPresent ? 'アメ獲得数 = 4 × 50% × 発動回数 × 最終抽選の重み（スコアで別途評価）\n' : ''}${isPlus ? 'プラスまたはマイナスが2匹以上なら、追加食材数 = round(追加効果量 ÷ 第1食材の基礎エナジー) + 6 を第1食材へ追加食材数 × 発動回数 × 重み記録する。満たさない場合は記録しない。\n' : 'スキルの基本評価 = 0\n'}日曜準備でなければ、1食材あたりの個数 = 食材獲得数 × 食材イベント補正 ÷ ${foodCountLabel} × 食材ゲット評価率\n評価方式が個数なら個数を記録、それ以外は対象食材の最大評価値合計 × 食材評価倍率 × 1食材あたりの個数を加算\n${shard ? 'きょううん: ゆめのかけら += ゆめのかけら効果量 × 発動回数 × 重み\n' : ''}最終評価 = スキルの基本評価 + 食材獲得後の評価`,
         description: foodDescription,
       },
     ],
@@ -170,7 +172,7 @@ export function foodHandlerSpecification(
         else if (mode === PokemonSimulatorMode.ABOUT && values.foodEnergyWeight > 0)
           handlerEnergy = values.foodEnergy * num * values.foodEnergyWeight;
       } else if (isPresent && mode === PokemonSimulatorMode.SELECT) {
-        handlerEnergy = values.candyEnergy * 4;
+        handlerEnergy = values.candyEnergy * PRESENT_CANDY;
       }
       if (mode === PokemonSimulatorMode.TEAM && values.evaluationType === 1) return handlerEnergy;
       const foodEnergy =

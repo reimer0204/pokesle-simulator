@@ -4,7 +4,7 @@ import Nature from '../../data/nature';
 import Pokemon from '../../data/pokemon';
 import SubSkill from '../../data/sub-skill';
 import config, { prepareSyncedConfig } from '../config.ts';
-import { createConfigRows, getSyncConfig, isConfigRow, readConfigRows } from '../config-sync';
+import { BOX_SHEET_COLUMNS, createConfigRows, getSyncConfig, isConfigRow, readConfigRows } from '../config-sync';
 import { callWithEvaluateCache } from './evaluate-result-cache';
 import { PromiseLocker } from '../promise-locker'
 
@@ -71,6 +71,7 @@ class PokemonBox {
         shiny: pokemon.shiny,
         memo: pokemon.memo,
         favorite: pokemon.favorite,
+        candyBoostTarget: !!pokemon.candyBoostTarget,
         sleepTime: pokemon.sleepTime,
         fix: pokemon.fix,
       };
@@ -78,6 +79,13 @@ class PokemonBox {
       this._list.splice(index, 1)
     }
     this._list.splice(newIndex, 0, pokemon)
+    this.save();
+  }
+
+  static setCandyBoostTarget(index, checked) {
+    const pokemon = this._list[index];
+    if (!pokemon || !!pokemon.candyBoostTarget === checked) return;
+    pokemon.candyBoostTarget = checked;
     this.save();
   }
 
@@ -137,6 +145,7 @@ class PokemonBox {
         nextExp: Number(cells[config.pokemonBox.tsv.nextExp]) || null,
         memo: cells[config.pokemonBox.tsv.memo] || null,
         favorite: !!cells[config.pokemonBox.tsv.favorite],
+        candyBoostTarget: cells[config.pokemonBox.tsv.candyBoostTarget]?.trim() === '1',
       }
 
       let pokemon = Pokemon.map[boxPokemon.name];
@@ -189,7 +198,7 @@ class PokemonBox {
               throw new Error('不正なシート形式です');
             configRows = rows
               .filter(isConfigRow)
-              .map((row) => [...row.slice(0, 20), ...Array(Math.max(0, 20 - row.length)).fill('')]);
+              .map((row) => Array.from({ length: BOX_SHEET_COLUMNS }, (_, i) => row[i] ?? ''));
           }
           const form = new FormData();
           form.append(
@@ -197,8 +206,7 @@ class PokemonBox {
             JSON.stringify({
               sheet,
               pokemonList: [
-                // 連携カラムが増えた場合はこのnew Arrayの件数も増やす
-                [time.toISOString(), ...new Array(19).fill('')],
+                [time.toISOString(), ...new Array(BOX_SHEET_COLUMNS - 1).fill('')],
                 ...this.list.map((pokemon) => [
                   pokemon.name,
                   pokemon.lv,
@@ -214,6 +222,7 @@ class PokemonBox {
                   pokemon.nextExp ?? null,
                   pokemon.memo ?? null,
                   pokemon.favorite ?? null,
+                  pokemon.candyBoostTarget ? 1 : null,
                 ]),
                 ...configRows,
               ],
@@ -268,6 +277,7 @@ class PokemonBox {
             nextExp: Number(row[17]) || null,
             memo: row[18] || null,
             favorite: !!row[19],
+            candyBoostTarget: row[20] === true || Number(row[20]) === 1,
           };
 
           let pokemon = Pokemon.map[boxPokemon.name];

@@ -1,6 +1,6 @@
 import { findFoodViewport, foodScrollDistance, joinFoodFrames } from './food-bag-screenshot';
 
-const port = 23721;
+type BagMode = 'food-bag' | 'candy-bag';
 type Move =
   | { type: 'tap' | 'back'; x: number; y: number }
   | { type: 'scroll'; x: number; y: number; toY: number };
@@ -12,6 +12,7 @@ function nextScreenshot(socket: WebSocket, signal: AbortSignal, move?: Move | 'c
       signal.removeEventListener('abort', abort);
       socket.onmessage = null;
       socket.onclose = null;
+      socket.onerror = null;
       if (error) reject(error);
       else resolve(image!);
     };
@@ -21,7 +22,7 @@ function nextScreenshot(socket: WebSocket, signal: AbortSignal, move?: Move | 'c
       25_000,
     );
     signal.addEventListener('abort', abort, { once: true });
-    socket.onclose = () => finish(new Error('専用アプリとの接続が切れました。'));
+    socket.onerror = socket.onclose = () => finish(new Error('専用アプリとの接続が切れました。'));
     socket.onmessage = ({ data }) => {
       if (data instanceof Blob) finish(null, data);
       else {
@@ -42,11 +43,11 @@ function nextScreenshot(socket: WebSocket, signal: AbortSignal, move?: Move | 'c
   });
 }
 
-async function connect(session: string, signal: AbortSignal) {
+async function connect(mode: BagMode, port: number, session: string, signal: AbortSignal) {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     signal.throwIfAborted();
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/food-bag?session=${session}`);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/${mode}?session=${session}`);
     let opened = false;
     socket.onopen = () => {
       opened = true;
@@ -78,19 +79,24 @@ async function screenshotCanvas(image: Blob) {
   }
 }
 
-export async function captureAndroidFoodBag(
+export async function captureAndroidBag(
   signal: AbortSignal,
   onStatus: (message: string) => void,
-  onFailedFrame: (image: Blob) => void,
+  onFailedFrame?: (image: Blob) => void,
+  mode: BagMode = 'food-bag',
 ) {
+  const candy = mode === 'candy-bag';
+  const port = candy ? 23722 : 23721;
+  const title = candy ? 'ポケモンのアメ' : '食材バッグ';
+  const viewport = (canvas: HTMLCanvasElement) => findFoodViewport(canvas, candy);
   const session = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('');
-  window.location.href = `pokesle-adb-screenshot://capture?mode=food-bag&port=${port}&session=${session}`;
+  window.location.href = `pokesle-adb-screenshot://capture?mode=${mode}&port=${port}&session=${session}`;
   onStatus(
     '専用アプリへの接続を待っています。起動・ローカルネットワークへのアクセスを許可してください。',
   );
-  const { socket, first } = await connect(session, signal);
+  const { socket, first } = await connect(mode, port, session, signal);
   const close = () => socket.close();
   signal.addEventListener('abort', close, { once: true });
   let releaseReader: (() => Promise<void>) | undefined;
@@ -148,7 +154,7 @@ export async function captureAndroidFoodBag(
       const foodTab = find(/^食材$/, 0.06, 0.32, 0.1, 0.35);
       const toolTab = find(/どうぐ$/, 0.34, 0.63, 0.1, 0.35);
       const isBag = Boolean(bagTitle || (foodTab && toolTab));
-      frame = isBag ? findFoodViewport(canvas) : null;
+      frame = candy || isBag ? viewport(canvas) : null;
       if (frame) break;
 
       const menuTitle = find(/^(メイン)?メニュー$/, 0.12, 0.88, 0.03, 0.34);
@@ -173,7 +179,16 @@ export async function captureAndroidFoodBag(
         menuTitle &&
         (find(bagLabel, 0.04, 0.48, 0.18, 0.83) ??
           (await readLabel(bagLabel, 0.25, 0.43, 0.73, 0.79)));
-      if (isBag && foodTab) canvas = await capture({ type: 'tap', ...foodTab });
+      const foodFrame = candy && findFoodViewport(canvas);
+      if (candy && (isBag || foodFrame)) {
+        // タブ以外のバッグ内の要素には触れない。右端の2行目を確認する。
+        const tabY = foodFrame
+          ? (foodFrame.top - canvas.width * 0.067) / canvas.height
+          : foodTab?.y;
+        const tab = tabY && (await readLabel(/^アメ$/, 0.75, 0.9, tabY, tabY + 0.025));
+        if (!tab) throw new Error('ポケモンのアメのタブを確認できませんでした。');
+        canvas = await capture({ type: 'tap', ...tab });
+      } else if (isBag && foodTab) canvas = await capture({ type: 'tap', ...foodTab });
       else if (bagButton) canvas = await capture({ type: 'tap', ...bagButton });
       else {
         const menuLabel = /^メニュー$/;
@@ -188,8 +203,9 @@ export async function captureAndroidFoodBag(
         }
         const backLabel = /^(もどる|戻る)$/;
         const backButton =
-          find(backLabel, 0.03, 0.3, 0.68, 0.96) ??
-          (await readLabel(backLabel, 0.07, 0.23, 0.9, 0.95));
+          !candy &&
+          (find(backLabel, 0.03, 0.3, 0.68, 0.96) ??
+            (await readLabel(backLabel, 0.07, 0.23, 0.9, 0.95)));
         if (!backButton) {
           if (++unknownScreenRetries <= 2) {
             canvas = await capture('capture');
@@ -197,14 +213,14 @@ export async function captureAndroidFoodBag(
             continue;
           }
           throw new Error(
-            '操作できる画面を確認できません。ホーム画面または食材バッグを表示してください。',
+            '操作できる画面を確認できません。ホーム画面またはバッグを表示してください。',
           );
         }
         canvas = await capture({ type: 'back', ...backButton });
       }
       unknownScreenRetries = 0;
     }
-    if (!frame) throw new Error('食材バッグに移動できませんでした。');
+    if (!frame) throw new Error(title + 'に移動できませんでした。');
 
     const swipe = async (
       previous: NonNullable<ReturnType<typeof findFoodViewport>>,
@@ -212,9 +228,10 @@ export async function captureAndroidFoodBag(
     ) => {
       const height = previous.canvas.height;
       const range = previous.bottom - previous.top;
-      const upper = (previous.top + range * 0.38) / height;
-      const lower = (previous.bottom - range * 0.38) / height;
-      const next = findFoodViewport(
+      const margin = candy ? 0.395 : 0.38;
+      const upper = (previous.top + range * margin) / height;
+      const lower = (previous.bottom - range * margin) / height;
+      const next = viewport(
         await capture({
           type: 'scroll',
           x: 0.5,
@@ -222,7 +239,7 @@ export async function captureAndroidFoodBag(
           toY: down ? upper : lower,
         }),
       );
-      if (!next) throw new Error('食材バッグの表示を確認できなくなりました。');
+      if (!next) throw new Error(title + 'の表示を確認できなくなりました。');
       return next;
     };
     const isAtTop = async (current: NonNullable<ReturnType<typeof findFoodViewport>>) => {
@@ -232,36 +249,39 @@ export async function captureAndroidFoodBag(
       const labels = await reader.readScreenLabels(canvas, {
         left: Math.round(canvas.width * 0.04),
         top: top + Math.round(canvas.width * 0.55),
-        width: Math.round(canvas.width * 0.4),
+        width: Math.round(canvas.width * (candy ? 0.68 : 0.4)),
         height: Math.round(canvas.width * 0.11),
       });
-      return labels.some((label) => /^バッグ[-－ー]食材$/.test(label.text.replace(/\s/g, '')));
+      const pattern = candy ? /ポケモンのアメ/ : /^バッグ[-－ー]食材$/;
+      return labels.some((label) => pattern.test(label.text.replace(/\s/g, '')));
     };
-    onStatus('食材バッグの先頭に移動しています');
+    const limit = candy ? 48 : 12;
+    onStatus(title + 'の先頭に移動しています');
     for (let step = 0; !(await isAtTop(frame)); step++) {
-      if (step >= 12) throw new Error('食材バッグの先頭を確認できませんでした。');
+      if (step >= limit) throw new Error(title + 'の先頭を確認できませんでした。');
       frame = await swipe(frame, false);
     }
-    onStatus('食材バッグの末尾まで撮影しています');
+    onStatus(title + 'の末尾まで撮影しています');
     const frames = [{ frame, offset: 0 }];
-    for (let step = 0; step < 12; step++) {
+    for (let step = 0; step < limit; step++) {
+      if (candy) onStatus(title + 'を撮影しています（' + frames.length + '枚）');
       const previous = frames[frames.length - 1];
       let next = await swipe(previous.frame, true);
       let distance: number;
       try {
         distance = foodScrollDistance(previous.frame, next);
       } catch {
-        const settled = findFoodViewport(await capture('capture'));
-        if (!settled) throw new Error('食材バッグの表示を確認できなくなりました。');
+        const settled = viewport(await capture('capture'));
+        if (!settled) throw new Error(title + 'の表示を確認できなくなりました。');
         next = settled;
         distance = foodScrollDistance(previous.frame, next);
       }
-      if (distance === 0) return await joinFoodFrames(frames);
+      if (distance === 0) return await joinFoodFrames(frames, candy);
       frames.push({ frame: next, offset: previous.offset + distance });
     }
-    throw new Error('食材バッグの末尾を確認できませんでした。');
+    throw new Error(title + 'の末尾を確認できませんでした。');
   } catch (error) {
-    if (!signal.aborted) onFailedFrame(latestImage);
+    if (!signal.aborted) onFailedFrame?.(latestImage);
     throw error;
   } finally {
     signal.removeEventListener('abort', close);

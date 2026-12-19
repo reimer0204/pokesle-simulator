@@ -9,7 +9,12 @@ type BoxSort = { key: string; direction: 1 | -1 }[];
 interface BoxTableState {
   sort: BoxSort;
   summarySort: BoxSort;
-  filters: { lv?: { min: number; max: number }; berryName?: string[] };
+  filters: {
+    lv?: { min: number; max: number };
+    berryName?: string[];
+    natureName?: string[];
+    hitCheckList?: { checklist?: boolean; shiny?: boolean };
+  };
   keyword: string;
   seed: string | null;
   pokemon: string | null;
@@ -40,10 +45,17 @@ function normalizeBoxTable(value: any, legacy: any): BoxTableState {
   ) {
     filters.lv = { min: lv.min, max: lv.max };
   }
-  const berries = value?.filters?.berryName;
-  if (Array.isArray(berries)) {
-    const names = berries.filter((name) => typeof name === 'string' && name);
-    if (names.length) filters.berryName = names;
+  for (const key of ['berryName', 'natureName'] as const) {
+    const values = value?.filters?.[key];
+    if (!Array.isArray(values)) continue;
+    const names = values.filter((name) => typeof name === 'string' && name);
+    if (names.length) filters[key] = names;
+  }
+  const flags = value?.filters?.hitCheckList;
+  for (const key of ['checklist', 'shiny'] as const) {
+    if (typeof flags?.[key] !== 'boolean') continue;
+    filters.hitCheckList ??= {};
+    filters.hitCheckList[key] = flags[key];
   }
   const seed = typeof value?.seed === 'string' && value.seed ? value.seed : null;
   return {

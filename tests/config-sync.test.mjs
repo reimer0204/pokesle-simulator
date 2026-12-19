@@ -120,7 +120,7 @@ test('50,000文字超の日本語・絵文字を分割し、行順が変わっ�
   value.selectEvaluate.ruleList = [{ memo: '日本語😀=123'.repeat(12000) }];
   const rows = sync.createConfigRows(value);
   assert.ok(rows.length > 3);
-  assert.ok(rows.every((row) => row.length === 20 && row[1].length <= 20005));
+  assert.ok(rows.every((row) => row.length === 21 && row[1].length <= 20005));
   assert.deepEqual(
     plain(sync.readConfigRows([...rows].reverse())),
     plain(sync.getSyncConfig(value)),
@@ -290,7 +290,7 @@ function boxModule() {
     },
     {
       ref: (value) => ({ value }),
-      localStorage: { getItem: () => null, setItem() {} },
+      localStorage: { getItem: key => state[key] ?? null, setItem(key, value) { state[key] = value; } },
       FormData,
       setTimeout: (fn) => {
         timers.push(fn);
@@ -309,11 +309,11 @@ function boxModule() {
   return { config, box, state, requests, alerts, watchers, timers };
 }
 
-test('一覧と設定を同じ20列のデータとして送信し、無効時は既存の設定行を保持する', async () => {
+test('一覧と設定を同じ21列のデータとして送信し、無効時は既存の設定行を保持する', async () => {
   const { config, box, state, requests } = boxModule();
   await box.exportGoogleSpreadsheet();
   const payload = JSON.parse(requests[0].options.body.get('json'));
-  assert.ok(payload.pokemonList.every((row) => row.length === 20));
+  assert.ok(payload.pokemonList.every((row) => row.length === 21));
   assert.ok(sync.readConfigRows(payload.pokemonList));
   state.rows = payload.pokemonList;
   config.pokemonBox.gs.syncConfig = false;
@@ -322,6 +322,37 @@ test('一覧と設定を同じ20列のデータとして送信し、無効時は
   assert.equal(requests[1].options, undefined);
   const preserved = JSON.parse(requests[2].options.body.get('json'));
   assert.deepEqual(preserved.pokemonList.slice(1), payload.pokemonList.slice(1));
+});
+
+test('アメブ集計対象はTSV・個体別保存・シート連携で保持し、旧行は未選択', async () => {
+  const { config, box, state, requests } = boxModule();
+  config.pokemonBox.gs.autoExport = false;
+  config.pokemonBox.tsv = {
+    name: 1, lv: 2, nature: 3, subSkillList: [7, 8, 9, 10, 11], foodList: [4, 5, 6], candyBoostTarget: 20,
+  };
+  const row = 'ピカチュウ\t20\tすなお';
+  box.import([row, row + '\t'.repeat(17) + '1', row + '\t'.repeat(17) + '0'].join('\n'));
+  const flags = () => Array.from(box.list, pokemon => pokemon.candyBoostTarget);
+  assert.deepEqual(flags(), [false, true, false]);
+  box.setCandyBoostTarget(0, true);
+  box.setCandyBoostTarget(1, false);
+  box.load();
+  assert.deepEqual(flags(), [true, false, false]);
+  const popup = readFileSync(new URL('../src/components/pokemon-box-tsv-popup.vue', import.meta.url), 'utf8');
+  const exportText = {};
+  vm.runInNewContext(popup.slice(popup.indexOf('function exportList'), popup.indexOf('function importList')) + 'exportList()', {
+    config, PokemonBox: box, Pokemon: { map: {} }, exportText,
+  });
+  box.import(exportText.value);
+  assert.deepEqual(flags(), [true, false, false]);
+  await box.exportGoogleSpreadsheet();
+  state.rows = JSON.parse(requests[0].options.body.get('json')).pokemonList;
+  assert.ok(state.rows.every(row => row.length === 21));
+  assert.equal(state.rows[1][20], 1);
+  state.rows[3].pop();
+  box._list = [];
+  assert.equal(await box.importGoogleSpreadsheet(), true);
+  assert.deepEqual(flags(), [true, false, false]);
 });
 
 test('取り込みは確認後だけ反映し、再送信せず、旧データ・無効時は設定を保持する', async () => {
