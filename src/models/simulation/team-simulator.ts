@@ -10,6 +10,8 @@ import Skill from '../../data/skill';
 import NightCapPikachu from '../../data/nightcap_pikachu';
 import type { CookingType, PokemonBoxType, SimulatedPokemon } from '@/type';
 import HelpRate from '../help-rate';
+import { analyzeStrength, compareGrowth } from './strength-search';
+import type { Metrics } from './strength';
 
 // 自動探索では候補と計算キャッシュをWorker内に保持し、各回は候補の添字だけを渡す。
 let evaluateBatch: ((indices: Uint32Array, finish: boolean) => void) | undefined;
@@ -29,7 +31,7 @@ self.addEventListener('message', async (event) => {
       return;
     }
 
-    if (type == 'simulate') {
+    if (type == 'simulate' || type === 'strength' || type === 'growth') {
       evaluateBatch = undefined;
       let bestResult: { score: number }[] = [];
       borderScore = -1;
@@ -214,6 +216,7 @@ self.addEventListener('message', async (event) => {
         fixedPokemonList: SimulatedPokemon[],
         combination: number[] | Uint32Array,
         saveResult: boolean,
+        metrics?: Metrics,
       ) {
         const pokemonList = [...fixedPokemonList];
         for (let index of combination) {
@@ -603,7 +606,13 @@ self.addEventListener('message', async (event) => {
               remainFoodEnergy,
             );
 
-        if (saveResult && borderScore < score) {
+        if (metrics) {
+          Object.assign(metrics, { energy, berry: berryEnergy, cooking: totalCookingEnergy,
+            remain: remainFoodEnergy, skill: skillEnergy, recipes: {} });
+          for (const { cooking } of cookingList) {
+            metrics.recipes[cooking.name] = (metrics.recipes[cooking.name] ?? 0) + 1;
+          }
+        } else if (saveResult && borderScore < score) {
           let result = JSON.parse(
             JSON.stringify({
               energy,
@@ -663,6 +672,18 @@ self.addEventListener('message', async (event) => {
         return score;
       }
 
+      if (type === 'growth') {
+        const scores = compareGrowth(config, boxPokemonList, body.conditions, body.plans,
+          targetPokemonList, (ids) => evaluateTeam([], ids, false));
+        postMessage({ status: 'success', body: scores });
+        return;
+      }
+      if (type === 'strength') {
+        const rows = analyzeStrength(config, boxPokemonList, body.groups, body.budget,
+          targetCookingList, targetPokemonList, (ids, metrics) => evaluateTeam([], ids, !!metrics, metrics));
+        postMessage({ status: 'success', body: rows });
+        return;
+      }
       if (body.search) {
         evaluateBatch = (indices, finish) => {
           const scores = new Float64Array(indices.length / pickup);

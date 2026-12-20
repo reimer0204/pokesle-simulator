@@ -69,6 +69,9 @@ const router = createRouter({
         { path: 'berry', component: BoxSummaryBerryPage },
         { path: 'food', component: BoxSummaryFoodPage },
         { path: 'skill', component: BoxSummarySkillPage },
+        ...(import.meta.env.DEV
+          ? [{ path: 'strength', component: () => import('./pages/box-summary/strength.vue') }]
+          : []),
       ],
     },
     {

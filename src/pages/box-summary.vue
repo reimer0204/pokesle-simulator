@@ -1,3 +1,9 @@
+<script setup>
+const developmentTabs = import.meta.env.DEV
+  ? [{ path: '/box-summary/strength', label: '戦力分析' }]
+  : [];
+</script>
+
 <template>
   <div class="page">
 
@@ -6,6 +12,9 @@
       <router-link to="/box-summary/berry">きのみ</router-link>
       <router-link to="/box-summary/food">食材</router-link>
       <router-link to="/box-summary/skill">スキル</router-link>
+      <router-link v-for="tab in developmentTabs" :key="tab.path" :to="tab.path">
+        {{ tab.label }}
+      </router-link>
     </div>
 
     <router-view />
@@ -21,10 +30,14 @@
 
   .tab-list {
     display: flex;
+    flex-wrap: wrap;
     border-bottom: 3px #CCC solid;
 
     & > a {
       padding: 5px 15px;
+      @media (max-width: 600px) {
+        padding: 5px 6px;
+      }
       text-decoration: none;
       color: inherit;
 
