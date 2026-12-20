@@ -56,6 +56,8 @@ function defaultSettings() {
     pokemonEdit: { selectDisplayMode: 'graph' },
     simulation: { fixSkillSeed: 0, cookingSettings: { カレー: { lv: 1 } } },
     teamSimulation: {
+      searchPrecision: 'standard',
+      refineCooking: true,
       showFoodBagPhoneCapture: false,
       result: { detail: false },
       maxRankAll: 15,
@@ -67,6 +69,18 @@ function defaultSettings() {
     summary: { checklist: { pokemonCondition: { selectLv: 'max' } } },
   };
 }
+
+test('旧探索精度を端末と同期設定で高精度に移行し、料理の再検討の保存値を維持する', () => {
+  const saved = defaultSettings();
+  saved.teamSimulation.searchPrecision = 'highest';
+  saved.teamSimulation.refineCooking = false;
+  const { default: config } = configModule(saved);
+  const { prepareSyncedConfig } = configModule();
+  for (const settings of [config, prepareSyncedConfig(saved)]) {
+    assert.equal(settings.teamSimulation.searchPrecision, 'high');
+    assert.equal(settings.teamSimulation.refineCooking, false);
+  }
+});
 
 function configModule(saved = null, syncModule = sync) {
   return loadModule(

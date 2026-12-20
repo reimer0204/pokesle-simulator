@@ -205,7 +205,7 @@ const defaultConfig = {
     scoreWeights: { energy: 1, cooking: 1, shard: 20, candy: 200 },
     searchMode: 'auto',
     searchPrecision: 'standard',
-    refineCooking: false,
+    refineCooking: true,
     maxRankBerry: 5,
     maxRankFood: 10,
     maxRankNotSupport: 20,

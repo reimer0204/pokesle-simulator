@@ -40,6 +40,9 @@ let config = reactive({
 
 function migrateConfig(cookieConfig: any) {
   const savedConfigVersion = Number(cookieConfig.v) || 0;
+  if (cookieConfig.teamSimulation?.searchPrecision === 'highest') {
+    cookieConfig.teamSimulation.searchPrecision = 'high';
+  }
   // 廃止したEXメインきのみは、現行版で保存し直した設定にも残っている。
   delete cookieConfig.simulation?.fieldExMainBerry;
   migrateFieldSettings(cookieConfig);

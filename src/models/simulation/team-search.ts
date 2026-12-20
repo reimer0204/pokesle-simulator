@@ -5,7 +5,6 @@ export const searchPresets = {
   fast: { label: '高速', seeds: 30, width: 10, rounds: 3, pairs: 0 },
   standard: { label: '標準', seeds: 100, width: 30, rounds: 6, pairs: 30 },
   high: { label: '高精度', seeds: 300, width: 80, rounds: 10, pairs: 45 },
-  highest: { label: '超高精度', seeds: 1000, width: 200, rounds: 15, pairs: 60 },
 };
 
 type Settings = {
