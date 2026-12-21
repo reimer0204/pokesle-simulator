@@ -26,6 +26,7 @@ import { BoxSimulationQueue, type BoxWorker } from '../models/pokemon-box/box-si
 import Popup from '../models/popup/popup.ts';
 import PokemonListSimulator from '../models/pokemon-box/pokemon-box-worker?worker';
 import EvaluateResult from '@/components/page-assist/index/evaluate-result.vue';
+import { evaluationAverage } from '@/models/pokemon-box/evaluation-average';
 import SettingList from '@/components/util/setting-list.vue';
 import type { PokemonBoxType, SimulatedPokemon } from '@/type.ts';
 import SubSkill from '@/data/sub-skill.ts';
@@ -468,8 +469,25 @@ watch(
   { deep: true },
 );
 
+type BoxTableColumn = {
+  key: string;
+  name: string;
+  type?: NumberConstructor | StringConstructor | null;
+  class?: string;
+  img?: string;
+  fixed?: number;
+  percent?: boolean;
+  filter?: object;
+  template?: string;
+  templateType?: string;
+  templateField?: 'score' | 'value';
+  lv?: number | string;
+  average?: (pokemon: SimulatedPokemon) => ReturnType<typeof evaluationAverage>;
+  convert?: (pokemon: SimulatedPokemon & { box: PokemonBoxType }) => unknown;
+};
+
 const availableColumnList = computed(() => {
-  let result = [
+  const result: BoxTableColumn[] = [
     {
       key: 'edit',
       name: '',
@@ -483,7 +501,7 @@ const availableColumnList = computed(() => {
       key: 'pokemonSeedNo',
       name: '種ポケ\n図鑑No',
       type: Number,
-      convert: (x) => Pokemon.map[x.base.seed].order,
+      convert: (x) => x.base.seed ? Pokemon.map[x.base.seed].order : x.base.order,
     });
     result.push({ key: 'pokemonNo', name: '図鑑\nNo', type: Number, convert: (x) => x.base.order });
   }
@@ -536,12 +554,12 @@ const availableColumnList = computed(() => {
     { key: 'berry', name: 'きのみ' },
     { key: 'food', name: '食材' },
     { key: 'skill', name: 'スキル' },
-  ];
+  ] as const;
 
-  for (let { key, name } of evaluateList) {
-    let lvList = Object.entries(config.selectEvaluate.levelList)
-      .filter(([lv, enable]) => enable)
-      .map(([lv]) => Number(lv));
+  const lvList = Object.entries(config.selectEvaluate.levelList)
+    .filter(([, enable]) => enable)
+    .map(([lv]) => Number(lv));
+  for (const { key, name } of evaluateList) {
     result.push({
       key: `${key}_percentile_max`,
       name: `${name}厳選\n(最大)`,
@@ -552,6 +570,22 @@ const availableColumnList = computed(() => {
       templateField: 'score',
       convert: (x) => x.evaluateResult?.max?.best?.[key].score,
     });
+    for (const [suffix, label] of [['average', '平均'], ['geometricMean', '相乗平均']]) {
+      const columnKey = `${key}_percentile_${suffix}`;
+      const average = (pokemon: SimulatedPokemon) =>
+        evaluationAverage(pokemon.evaluateResult, lvList, key, suffix === 'geometricMean');
+      result.push({
+        key: columnKey,
+        name: `${name}厳選\n(${label})`,
+        lv: suffix,
+        percent: true,
+        template: 'evaluate',
+        templateType: key,
+        templateField: 'score',
+        average,
+        convert: (x) => average(x).best?.score,
+      });
+    }
     for (let lv of lvList) {
       result.push({
         key: `${key}_percentile_${lv}`,
@@ -691,6 +725,9 @@ const visibleBoxInfo = computed(() =>
 );
 const columnList = computed(() =>
   orderBoxColumns(availableColumnList.value, features.value.columns).map((column) => {
+    // SortableTableは非表示列も変換するため、不要なレベル集計を省く。
+    if (column.average && !isBoxColumnVisible(features.value.columns, column.key))
+      return { ...column, convert: undefined };
     if (column.key === 'boxInfo') return { ...column, fields: visibleBoxInfo.value };
     if (
       column.key === 'index' ||
@@ -1225,6 +1262,7 @@ function toggleFavorite(data: SimulatedPokemon) {
               :lv="column.lv"
               :type="column.templateType"
               :field="column.templateField"
+              :average="column.average?.(data)"
             />
           </template>
 

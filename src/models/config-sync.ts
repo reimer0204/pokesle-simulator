@@ -129,8 +129,8 @@ function normalizeNumericValue(value: unknown) {
 // 初期値だけでは型を判断できない項目は、画面で保存される値を明示する。
 const SYNC_VALUE_RULES: Record<string, { accepts: (value: any) => boolean; expected: string }> = {
   'summary.checklist.pokemonCondition.selectLv': {
-    accepts: (value) => value === 'max' || (Number.isSafeInteger(value) && value > 0),
-    expected: '正の整数または "max"',
+    accepts: (value) => ['max', 'average', 'geometricMean'].includes(value) || (Number.isSafeInteger(value) && value > 0),
+    expected: '正の整数、"max"、"average"、"geometricMean" のいずれか',
   },
   'simulation.fixEvolve': {
     accepts: (value) => value === null || typeof value === 'boolean',
@@ -170,7 +170,7 @@ export function validateSyncConfig(value: any, defaults: any, path = '') {
   }
   const rule = SYNC_VALUE_RULES[path];
   if (rule) {
-    if (path === 'summary.checklist.pokemonCondition.selectLv' && value !== 'max') {
+    if (path === 'summary.checklist.pokemonCondition.selectLv') {
       value = normalizeNumericValue(value);
     }
     if (!rule.accepts(value)) throw invalidConfigValue(path, rule.expected, value);

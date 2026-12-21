@@ -20,6 +20,14 @@ vm.runInNewContext(
   { exports: model },
 );
 const plain = (value) => JSON.parse(JSON.stringify(value));
+const averages = {};
+vm.runInNewContext(
+  ts.transpileModule(
+    readFileSync(new URL('../src/models/pokemon-box/evaluation-average.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText,
+  { exports: averages },
+);
 
 // 画面の実際の列定義を使用し、追加した列の設定漏れも検出する。
 const { descriptor } = parse(
@@ -39,6 +47,7 @@ const expression = ts.transpileModule(`columns = ${declaration.initializer.getTe
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const context = {
+  ...averages,
   cleaningNotesColumn: model.cleaningNotesColumn,
   NatureSelect: {},
   markRaw: value => value,
@@ -49,6 +58,42 @@ const context = {
 };
 vm.runInNewContext(expression, context);
 const columns = context.columns;
+
+test('5分野の最大の直後に平均・相乗平均を置き、既存プリセットでも初期非表示', () => {
+  const settings = model.normalizeBoxColumnSettings({ visibility: {}, groupVisibility: {} });
+  for (const type of ['energy', 'specialty', 'berry', 'food', 'skill']) {
+    const index = columns.findIndex(c => c.key === type + '_percentile_max');
+    for (const [offset, suffix] of [[1, 'average'], [2, 'geometricMean']]) {
+      const key = columns[index + offset].key;
+      assert.equal(key, type + '_percentile_' + suffix);
+      assert.equal(model.isBoxColumnVisible(settings, key), false);
+      assert.equal(model.isBoxColumnVisible(model.createBoxColumnSettings(), key), false);
+      settings.visibility[key] = true;
+      assert.equal(model.isBoxColumnVisible(model.normalizeBoxColumnSettings(settings), key), true);
+    }
+  }
+});
+
+test('進化先別に有効レベルを集計し、平均ごとの最良値でソートする', () => {
+  const average = columns.find(c => c.key === 'energy_percentile_average');
+  const geometric = columns.find(c => c.key === 'energy_percentile_geometricMean');
+  const row = { evaluateResult: {
+    max: { A: {}, B: {}, best: {} },
+    30: { A: { energy: { score: 1 } }, B: { energy: { score: 0.6 } } },
+    50: { A: { energy: { score: 0 } } },
+    60: { A: { energy: { score: 0.25 } }, B: { energy: { score: 0.6 } } },
+  } };
+  for (const column of [average, geometric]) {
+    assert.equal(column.convert({}), undefined);
+  }
+  assert.equal(average.convert(row), 0.625);
+  assert.equal(geometric.convert(row), 0.6);
+  assert.equal(geometric.average(row).byName.A.score, 0.5);
+  row.evaluateResult[30].A.energy = { score: 0, pureMint: { score: 1 } };
+  row.evaluateResult[60].A.energy.pureMint = { score: 0.81 };
+  assert.equal(geometric.average(row).byName.A.score, 0);
+  assert.equal(geometric.convert(row), 0.9);
+});
 
 test('アメブ集計は同じ個体の全行に反映し、対象の通常個体だけを一度ずつ数える', () => {
   const summarySource = source.statements.filter(node =>

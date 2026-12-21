@@ -3,6 +3,7 @@ import Pokemon from '@/data/pokemon';
 import Skill from '@/data/skill';
 import type { PokemonType, SimulatedPokemon } from '@/type';
 import { matchesPokemonTarget } from './pokemon-target';
+import { averageScore } from './pokemon-box/evaluation-average';
 
 // 最良値とボックスは両方を含め、厳選済の表記はミント前の該当を優先する。
 export function withMintChecked(
@@ -82,6 +83,20 @@ export class CheckList {
       }
     }
 
+    const { selectLv } = config.summary.checklist.pokemonCondition;
+    const getScore = (
+      result: SimulatedPokemon['evaluateResult'],
+      name: string,
+      key: 'energy' | 'specialty',
+    ) => {
+      if (selectLv !== 'average' && selectLv !== 'geometricMean') {
+        return result?.[selectLv]?.[name]?.[key]?.score;
+      }
+      // ミント後は別個体として判定するので、比較表示用のpureMintは参照しない。
+      if (result?.max && !result.max[name]) return undefined;
+      const scores = this.lvList.map((lv) => result?.[lv]?.[name]?.[key]?.score).filter(Number.isFinite);
+      return scores.length ? averageScore(scores, selectLv === 'geometricMean') : undefined;
+    };
     const result = [];
     for (const [pokemonName, item] of Object.entries(conditionAndPokemonMap)) {
       const pokemon = Pokemon.map[pokemonName];
@@ -98,41 +113,25 @@ export class CheckList {
 
       const hitPokemonList = simulatedPokemonList
         .flatMap((simulatedPokemon) => {
-          if (
-            simulatedPokemon.evaluateResult[config.summary.checklist.pokemonCondition.selectLv]?.[
-              pokemon.name
-            ]?.energy.score == null ||
-            simulatedPokemon.evaluateResult[config.summary.checklist.pokemonCondition.selectLv]?.[
-              pokemon.name
-            ]?.specialty.score == null ||
-            foodList.indexOf(simulatedPokemon.foodCombination!) == -1
-          )
-            return [];
+          if (!foodList.includes(simulatedPokemon.foodCombination!)) return [];
+          const evaluation = simulatedPokemon.evaluateResult;
+          const energyScore = getScore(evaluation, pokemon.name, 'energy');
+          if (energyScore == null) return [];
+          const specialtyScore = getScore(evaluation, pokemon.name, 'specialty');
+          if (specialtyScore == null) return [];
 
           // 厳選度チェック
           let score = Number.NEGATIVE_INFINITY;
           if (item.energyBorder != null) {
-            score = Math.max(
-              score,
-              simulatedPokemon.evaluateResult[config.summary.checklist.pokemonCondition.selectLv][
-                pokemon.name
-              ].energy.score -
-                item.energyBorder / 100,
-            );
+            score = Math.max(score, energyScore - item.energyBorder / 100);
           }
           if (item.specialtyBorder != null) {
-            score = Math.max(
-              score,
-              simulatedPokemon.evaluateResult[config.summary.checklist.pokemonCondition.selectLv][
-                pokemon.name
-              ].specialty.score -
-                item.specialtyBorder / 100,
-            );
+            score = Math.max(score, specialtyScore - item.specialtyBorder / 100);
           }
           if (hitList != null && score >= 0) {
             hitList.push({ type: 'pokemon', condition: item, pokemon });
           }
-          return [{ pokemon: simulatedPokemon, score }];
+          return [{ pokemon: simulatedPokemon, score, energyScore, specialtyScore }];
         })
         .sort((a, b) => b.score - a.score);
 
@@ -156,36 +155,14 @@ export class CheckList {
         ]
           .filter((x) => x)
           .join('\n'),
-        energyScore:
-          hitPokemon?.evaluateResult[config.summary.checklist.pokemonCondition.selectLv][
-            pokemon.name
-          ].energy.score,
-        specialtyScore:
-          hitPokemon?.evaluateResult[config.summary.checklist.pokemonCondition.selectLv][
-            pokemon.name
-          ].specialty.score,
+        energyScore: hitPokemonList[0]?.energyScore,
+        specialtyScore: hitPokemonList[0]?.specialtyScore,
         table: {
           title: pokemon.name,
           dataList: hitPokemonList,
           columnList: [
-            {
-              key: 'energyScore',
-              name: '総合厳選度',
-              percent: true,
-              convert: (x) =>
-                x.pokemon.evaluateResult[config.summary.checklist.pokemonCondition.selectLv][
-                  pokemon.name
-                ].energy.score,
-            },
-            {
-              key: 'specialtyScore',
-              name: 'とくい厳選度',
-              percent: true,
-              convert: (x) =>
-                x.pokemon.evaluateResult[config.summary.checklist.pokemonCondition.selectLv][
-                  pokemon.name
-                ].specialty.score,
-            },
+            { key: 'energyScore', name: '総合厳選度', percent: true },
+            { key: 'specialtyScore', name: 'とくい厳選度', percent: true },
             { key: 'pokemon', name: 'ポケモン' },
           ],
         },

@@ -235,6 +235,7 @@ export function isBoxColumnVisible(settings: BoxColumnSettings, key: string): bo
   if (key === 'boxInfo')
     return boxInfoFields.some((field) => isBoxColumnVisible(settings, field.key));
   if (typeof settings.visibility[key] === 'boolean') return settings.visibility[key];
+  if (/_percentile_(average|geometricMean)$/.test(key)) return settings.groupVisibility.evaluateAverages === true;
   if (/_(value)_/.test(key) && settings.groupVisibility.evaluateValues === false) return false;
   return settings.groupVisibility[getBoxColumnGroup(key)] !== false;
 }
@@ -279,7 +280,7 @@ export function resetBoxColumnSettings(): BoxColumnSettings {
   return {
     actions: { select: true, edit: true, delete: true, fix: true, favorite: true },
     visibility: { candyBoostTarget: true },
-    groupVisibility: { boxInfo: true },
+    groupVisibility: { boxInfo: true, evaluateAverages: true },
     groupOrder: boxColumnGroups.map(([key]) => key),
     fixedThrough: 'name',
   };

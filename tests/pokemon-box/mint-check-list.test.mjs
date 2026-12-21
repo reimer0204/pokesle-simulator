@@ -62,10 +62,47 @@ const specialPokemonEvaluate = loadModule(
   { '../../data/nature': { default: {} } },
 );
 const { CheckList, withMintChecked } = loadModule('../../src/models/check-list.ts', {
+  './pokemon-box/evaluation-average': loadModule('../../src/models/pokemon-box/evaluation-average.ts', {}),
   '@/data/food_and_cooking': masters,
   '@/data/pokemon': { default: Pokemon },
   '@/data/skill': { default: { list: [skill] } },
   './pokemon-target': { matchesPokemonTarget: () => true },
+});
+
+test('平均と相乗平均で判定・最良個体・詳細の厳選度が一致し、無効レベルとミント比較値を除く', () => {
+  const pokemonCondition = {
+    selectLv: 'average', disablePokemonMap: {},
+    list: [{ aaa: true, energyBorder: 62.5 }],
+  };
+  const config = {
+    selectEvaluate: { levelList: { 30: true, 50: false, 60: true } },
+    summary: { checklist: { pokemonCondition } },
+  };
+  const check = new CheckList(config, {});
+  const level = score => ({
+    [base.name]: { energy: { score, pureMint: { score: 1 } }, specialty: { score: score / 2 } },
+  });
+  const row = (a, b) => ({
+    foodCombination: 'AAA',
+    evaluateResult: { 30: level(a), 50: level(0), 60: level(b), max: level(Math.max(a, b)) },
+  });
+  const rows = [row(1, 0.25), row(0.6, 0.6), row(0, 0.5)];
+  const hits = [];
+  const first = check.pokemonCheckList(config, rows, hits).dataList[0];
+  assert.equal(first.checked, true);
+  assert.equal(first.energyScore, 0.625);
+  assert.equal(first.specialtyScore, 0.3125);
+  assert.equal(first.pokemon, rows[0]);
+  assert.equal(hits.length, 1);
+  pokemonCondition.selectLv = 'geometricMean';
+  const second = check.pokemonCheckList(config, rows).dataList[0];
+  assert.equal(!!second.checked, false);
+  assert.equal(second.pokemon, rows[1]);
+  assert.equal(second.energyScore, 0.6);
+  assert.equal(second.table.dataList[1].energyScore, 0.5);
+  assert.equal(second.table.dataList[2].energyScore, 0);
+  pokemonCondition.list = [{ aaa: true, specialtyBorder: 30 }];
+  assert.equal(check.pokemonCheckList(config, rows).dataList[0].checked, true);
 });
 
 class Simulator {

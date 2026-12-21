@@ -37,8 +37,9 @@ const fieldList = computed(() => {
     ...props.skillCheckList.targetPokemonList,
   ]);
 
-  const evaluateLv = 
-    config.summary.checklist.pokemonCondition.selectLv == 'max' ? lvList.at(-1) : config.summary.checklist.pokemonCondition.selectLv;
+  // レベル横断の厳選条件でも、フィールドのエナジー表示には最高レベルの基準を使う。
+  const selectLv = config.summary.checklist.pokemonCondition.selectLv;
+  const evaluateLv = ['max', 'average', 'geometricMean'].includes(selectLv) ? lvList.at(-1) : selectLv;
 
   let pokemonList = Pokemon.list.filter(pokemon => {
     if (!config.summary.checklist.field.shinkago && pokemon.evolve.before != null) {

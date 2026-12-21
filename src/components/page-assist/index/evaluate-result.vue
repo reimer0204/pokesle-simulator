@@ -1,21 +1,24 @@
 <script lang="ts" setup>
-import { SimulatedPokemon } from '../../../type.ts';
+import type { SimulatedPokemon } from '../../../type.ts';
 import config from '@/models/config.ts';
 import Popup from '@/models/popup/popup.ts';
 import EvaluateTableDetailPopup from '@/components/evaluate-table-detail-popup.vue';
 import Pokemon from '@/data/pokemon.ts';
 import { computed } from 'vue';
-import { EvaluateResult, EvaluateResultKey } from '../../../type';
+import type { EvaluateResultKey } from '../../../type';
+import type { EvaluationAverage } from '@/models/pokemon-box/evaluation-average';
 
 const props = defineProps<{
   pokemon: SimulatedPokemon,
   lv: number | string,
-  type?: EvaluateResultKey,
+  type?: Exclude<EvaluateResultKey, 'foodNumList'>,
+  average?: EvaluationAverage,
   field?: 'score' | 'value',
 }>()
-const type = computed<EvaluateResultKey>(() => props.type ?? 'energy')
+const type = computed(() => props.type ?? 'energy')
 const score = computed<'score' | 'value'>(() => props.field ?? 'score')
-const evaluateResult = computed<EvaluateResult>(() => props.pokemon.evaluateResult)
+const levelResult = computed(() => props.pokemon.evaluateResult?.[props.lv])
+const bestName = computed(() => props.average?.best?.name ?? levelResult.value?.best?.[type.value]?.name)
 
 // 厳選詳細ポップアップを表示
 function showSelectDetail(pokemon: SimulatedPokemon, after: string, lv: number) {
@@ -30,35 +33,28 @@ function showSelectDetail(pokemon: SimulatedPokemon, after: string, lv: number) 
 
 // bestは集約値なので除外し、せいかく等で絞られた実際の計算対象を参照する。
 const evaluatedAfterList = computed(() => {
-  return Object.keys(evaluateResult.value?.[props.lv] ?? {}).filter(after => after !== 'best');
+  return Object.keys(props.average?.byName ?? levelResult.value ?? {}).filter(after => after !== 'best');
 })
-const afterList = computed<string[]>(() => {
+const afterList = computed(() => {
   return config.pokemonList.selectDetail
     ? (evaluatedAfterList.value.length ? evaluatedAfterList.value : props.pokemon.base.afterList)
-    : [evaluateResult.value?.[props.lv]?.best?.[type.value]?.name];
+    : [bestName.value];
 })
 const resultList = computed(() => {
   return afterList.value.map(after => {
-    let value: number;
-    let diff;
-    let originalValue: number | undefined;
-
-    if (evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.pureMint) {
-      value = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.pureMint?.[score.value];
-      originalValue = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.[score.value];
-      if (value != null && originalValue != null) {
-        diff = value - originalValue;
-      }
-    } else {
-      value = evaluateResult.value?.[props.lv]?.[after]?.[type.value]?.[score.value];
-    }
+    const item = after ? levelResult.value?.[after]?.[type.value] : undefined;
+    const average = after ? props.average?.byName[after] : undefined;
+    const originalValue = average?.score ?? item?.[score.value];
+    const mintValue = average?.pureMint?.score ?? item?.pureMint?.[score.value];
+    const value = mintValue ?? originalValue;
+    const diff = mintValue != null && originalValue != null ? mintValue - originalValue : undefined;
 
     const result = formatResult(value);
     const originalResult = diff != null ? formatResult(originalValue) : null;
 
     return {
       after,
-      isBest: (afterList.value.length > 1) && evaluateResult.value?.[props.lv]?.best?.[type.value]?.name == after,
+      isBest: afterList.value.length > 1 && bestName.value === after,
       result,
       originalResult,
       diff,
@@ -94,7 +90,7 @@ const numWidth = computed(() => type.value == 'energy' && score.value == 'value'
       }"
     >
       <!-- 実際に計算された進化先が複数ある場合だけ名前を表示する。 -->
-      <div v-if="evaluatedAfterList.length > 1 && Pokemon.map[after]" style="font-size: 70%;">
+      <div v-if="evaluatedAfterList.length > 1 && after && Pokemon.map[after]" style="font-size: 70%;">
         <NameLabel :pokemon="{ base: Pokemon.map[after] }" memoHidden />
       </div>
       <!-- パーセント値だけ親の80%指定を打ち消し、通常セルと同じ文字サイズにする。 -->
@@ -103,7 +99,7 @@ const numWidth = computed(() => type.value == 'energy' && score.value == 'value'
         :style="{ width: `${numWidth}px` }"
       >
         <template v-if="result == null">-</template>
-        <div v-else-if="props.lv != 'max'" class="link" @click="showSelectDetail(props.pokemon, after, props.lv as number)">{{ result }}</div>
+        <div v-else-if="typeof props.lv === 'number' && after" class="link" @click="showSelectDetail(props.pokemon, after, props.lv)">{{ result }}</div>
         <template v-else>{{ result }}</template>
       </div>
       <div

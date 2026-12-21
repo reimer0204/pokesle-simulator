@@ -84,6 +84,8 @@ const activeTab = ref('pokemon');
                 >
                   <option v-for="lv in lvList" :value="lv">Lv. {{ lv }}</option>
                   <option value="max">全レベル内最大値</option>
+                  <option value="average">全レベルの平均</option>
+                  <option value="geometricMean">全レベルの相乗平均</option>
                 </InputSelect>
               </div>
               <InputRadio v-model="config.simulation.selectType" :value="0">厳選度</InputRadio>

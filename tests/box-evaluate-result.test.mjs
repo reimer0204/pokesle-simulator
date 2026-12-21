@@ -188,6 +188,18 @@ test('比較元が未取得なら元の厳選度と差分を表示しない', as
   assert.ok(!html.includes('class="diff'));
 });
 
+test('平均列もミント差分を表示し、レベル別の詳細リンクを付けない', async () => {
+  const html = await render({}, {
+    lv: 'average',
+    average: {
+      byName: { テスト: { score: 0.6, pureMint: { score: 0.8 } } },
+      best: { name: 'テスト', score: 0.8 },
+    },
+  });
+  assert.equal(html.replace(/<[^>]*>/g, '').replace(/\s+/g, ''), '80.0%60.0%+20.0%');
+  assert.ok(!html.includes('class="link"'));
+});
+
 test('厳選元値を表示する場合もエナジーと数量の書式で元値を併記する', async () => {
   for (const [type, before, after, expected] of [
     ['energy', 1234.2, 2345.6, '2,3461,234+1,111'],

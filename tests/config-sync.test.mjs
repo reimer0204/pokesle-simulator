@@ -217,8 +217,10 @@ test('基準レベルの数値・maxと、数値入力の空欄を分割保存�
   assert.equal(next.candy.bag.s, null);
   assert.equal(next.candy.shard, 1234);
   assert.equal(next.simulation.cookingSettings.カレー.lv, null);
-  remote.summary.checklist.pokemonCondition.selectLv = 'max';
-  assert.equal(prepareSyncedConfig(remote).summary.checklist.pokemonCondition.selectLv, 'max');
+  for (const level of ['max', 'average', 'geometricMean']) {
+    remote.summary.checklist.pokemonCondition.selectLv = level;
+    assert.equal(prepareSyncedConfig(remote).summary.checklist.pokemonCondition.selectLv, level);
+  }
 });
 
 test('不正な型や構造を拒否し、問題の項目をエラーに含める', () => {
