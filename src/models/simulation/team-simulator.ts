@@ -1,6 +1,6 @@
 import { alternativeMeals, type Meal } from './team-meals';
 import { getFieldSetting, getResearchShardRate } from '../field-setting';
-import { calculatePreparationScore, calculateTeamResearch, calculateTeamScore } from './team-score';
+import { calculatePreparationScore, calculateTeamResearch, calculateTeamScore, teamShardRate } from './team-score';
 import PokemonSimulator from './pokemon-simulator';
 import { calcAdditionalSkillPerDay } from './skill-reactivation';
 
@@ -59,6 +59,9 @@ self.addEventListener('message', async (event) => {
       const researchShardRate = config.simulation.eventBonus.research?.shard ?? 1;
       const fieldBonus = getFieldSetting(config).bonus;
       const researchShardPerEnergy = getResearchShardRate(config);
+      const rate = teamShardRate(
+        config.teamSimulation.day, researchShardPerEnergy, researchShardRate, config.simulation.researchRankMax,
+      );
 
       const boxNoMap: { [key: number]: SimulatedPokemon[] } = {};
       for (let pokemon of fixedPokemonList) {
@@ -439,12 +442,12 @@ self.addEventListener('message', async (event) => {
           potSize: number;
         }[] = [];
         let remainFoodEnergy = 0;
-        // 料理の配点が0でも、リサーチ由来の追加かけらには料理分が影響する。
+        // 料理の配点が0でも、かけらの計算には料理分のエナジーが必要。
         const weights = config.teamSimulation.scoreWeights;
         const needCooking =
           saveResult ||
           weights.cooking ||
-          (weights.shard && (shardBonusCount || researchExpBonusCount));
+          weights.shard;
         if (needCooking && config.simulation.cookingWeight > 0) {
           for (let { week, i } of cookingTimingList) {
             let potSize = Math.round(
@@ -594,17 +597,14 @@ self.addEventListener('message', async (event) => {
           shardBonusCount,
           researchExpBonusCount,
         );
+        const breakdown = calculateTeamScore(
+          weights, nonCookingEnergy, totalCookingEnergy, fieldBonus,
+          research.energyShard + research.researchExp + research.bonusShard + skillShard,
+          skillCandy, rate, remainFoodEnergy,
+        );
         const score = body.foodPreparation
           ? calculatePreparationScore(energy, research, skillShard, config.simulation.shardWeight)
-          : calculateTeamScore(
-              config.teamSimulation.scoreWeights,
-              nonCookingEnergy,
-              totalCookingEnergy,
-              fieldBonus,
-              research.bonusShard + skillShard,
-              skillCandy,
-              remainFoodEnergy,
-            );
+          : breakdown.score;
 
         if (metrics) {
           Object.assign(metrics, { energy, berry: berryEnergy, cooking: totalCookingEnergy,
@@ -621,6 +621,9 @@ self.addEventListener('message', async (event) => {
               skillEnergy,
               cookingList,
               ...research,
+              ...breakdown,
+              candyWeight: weights.candy,
+              shardWeight: weights.shard,
               skillShard,
               skillCandy,
               score,

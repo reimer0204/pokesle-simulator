@@ -23,6 +23,17 @@ config.version.history = Version.HISTORY;
 
     <h2 class="mt-10px">更新履歴</h2>
 
+    <HistoryItem date="2026/12/22">
+      <ul>
+        <li>
+          チーム編成のスコア計算、結果表示を改善
+          <ul>
+            <li>ゆめのかけら量に関する評価方法にあまり良くない点があったため、より精度よく計算できるよう改善しました。</li>
+          </ul>
+        </li>
+      </ul>
+    </HistoryItem>
+
     <HistoryItem date="2026/12/21">
       <ul>
         <li>ユキハミ・モスノウ・リオル(ホリデー)を追加</li>

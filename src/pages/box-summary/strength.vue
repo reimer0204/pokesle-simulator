@@ -202,7 +202,7 @@ const weights = config.teamSimulation.scoreWeights;
         </div>
         <div>
           チーム編成の配点　エナジー {{ format(weights.energy * 100) }}% ／ 料理
-          {{ format(weights.cooking * 100) }}% ／ ゆめのかけら {{ weights.shard }} ／ アメ
+          {{ format(weights.cooking * 100) }}% ／ ゆめのかけら {{ format(weights.shard * 100) }}% ／ アメ
           {{ weights.candy }}
         </div>
         <div v-if="Field.map[field].ex">

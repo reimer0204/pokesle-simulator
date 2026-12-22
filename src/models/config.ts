@@ -40,6 +40,15 @@ let config = reactive({
 
 function migrateConfig(cookieConfig: any) {
   const savedConfigVersion = Number(cookieConfig.v) || 0;
+  const weights = cookieConfig.teamSimulation?.scoreWeights;
+  if (weights && typeof weights === 'object') {
+    // 旧単価の0や1も新しい割合とは区別して移行する。
+    if (savedConfigVersion < 20261222) {
+      weights.shard = defaultConfig.teamSimulation.scoreWeights.shard;
+    } else if (Number.isFinite(weights.shard)) {
+      weights.shard = Math.min(1, Math.max(0, weights.shard));
+    }
+  }
   if (cookieConfig.teamSimulation?.searchPrecision === 'highest') {
     cookieConfig.teamSimulation.searchPrecision = 'high';
   }

@@ -54,7 +54,7 @@ function input(count) {
     settings: {
       searchPrecision: 'standard',
       resultNum: 10,
-      scoreWeights: { energy: 1, cooking: 1, shard: 20, candy: 200 },
+      scoreWeights: { energy: 1, cooking: 1, shard: 0.2, candy: 200 },
       require: { typeNum: {}, specialtyNum: {}, suiminExp: 0 },
     },
     stock: {},

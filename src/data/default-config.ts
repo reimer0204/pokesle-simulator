@@ -45,7 +45,7 @@ export function createEventBonus(): EventBonusConfig {
 }
 
 const defaultConfig = {
-  v: 20261123,
+  v: 20261222,
 
   // 評価全般(げんき係数再計算)
   sleepTime: 8.5, // 睡眠時間
@@ -202,7 +202,7 @@ const defaultConfig = {
 
   teamSimulation: {
     dailyEnergy: 0,
-    scoreWeights: { energy: 1, cooking: 1, shard: 20, candy: 200 },
+    scoreWeights: { energy: 1, cooking: 1, shard: 0.2, candy: 200 },
     searchMode: 'auto',
     searchPrecision: 'standard',
     refineCooking: true,

@@ -19,7 +19,7 @@ function load(name, imports = {}) {
   return exports;
 }
 
-const { calculateTeamResearch, calculateTeamScore } = load('team-score');
+const { calculateTeamResearch, calculateTeamScore, calculateCandidateScore, teamShardRate } = load('team-score');
 const candy = load('skills/skill-candy');
 const modes = load('pokemon-simulator-mode');
 const dependencies = {
@@ -33,19 +33,40 @@ const { default: Present } = load('skills/present-skill', {
   './food-specification': load('skills/food-specification', dependencies),
 });
 
-test('FBをエナジーと料理だけに適用し、4項の配点を独立に変更できる', () => {
-  const score = (energy, cooking, shard, candy) =>
-    calculateTeamScore({ energy, cooking, shard, candy }, 1000, 400, 50, 30, 1.9);
-  assert.equal(score(1, 1, 20, 200), 3080);
-  assert.equal(score(0.5, 2, 0, 0), 1950);
-  assert.equal(score(0, 0, 20, 0), 600);
-  assert.equal(score(0, 0, 0, 200), 380);
-  assert.equal(score(0, 0, 0, 0), 0);
+test('かけら0%はFB込みのエナジーとアメ、100%は獲得総数だけ、50%は中間', () => {
+  const score = (shard) =>
+    calculateTeamScore({ energy: 1, cooking: 1, shard, candy: 200 }, 1000, 400, 50, 30, 1.9, 0.01);
+  assert.equal(score(0).candyScore, 380);
+  assert.equal(score(0).score, 2480);
+  assert.equal(score(1).score, 3000);
+  assert.equal(score(0.5).score, 2740);
+  assert.equal(score(0.2).score, 2584);
+  const weights = { energy: 0, cooking: 0, shard: 1, candy: 200 };
+  assert.equal(calculateCandidateScore(weights, 1000, 400, 50, 30, 1.9, 0.01), 5100);
+  assert.equal(calculateTeamScore(weights, 1000, 400, 50, 30, 1.9, 0).score, 30);
+});
+
+test('同じ条件で1万エナジーから得る基礎報酬は1万点に戻り、ボーナスとスキルは別途加算', () => {
+  for (const day of [0, 3, 6, null]) {
+    for (const rankMax of [false, true]) {
+      const rate = teamShardRate(day, 0.008, 2, rankMax);
+      const r = calculateTeamResearch(10000, day, 20000, 0.008, 2, rankMax, 2, 1);
+      const base = r.energyShard + r.researchExp;
+      assert.ok(Math.abs(base / rate - 10000) < 1e-8);
+      const today = day == null ? 320 : (day * 20000 + 10000) * 0.008;
+      assert.equal(r.shardBonus, today * 2 * 2 * 0.06);
+      assert.equal(r.researchExpBonus, rankMax ? today / 2 * 0.09 : 0);
+      const total = base + r.shardBonus + r.researchExpBonus + 70;
+      const weights = { energy: 1, cooking: 1, shard: 0.5, candy: 0 };
+      const result = calculateTeamScore(weights, 10000, 0, 0, total, 0, rate);
+      assert.ok(Math.abs(result.score - (10000 + total / rate) / 2) < 1e-8);
+    }
+  }
 });
 
 test('残り食材には料理の配点とFBを1回だけ適用する', () => {
   const score = (energy, cooking) =>
-    calculateTeamScore({ energy, cooking, shard: 0, candy: 0 }, 1000, 400, 50, 0, 0, 100);
+    calculateTeamScore({ energy, cooking, shard: 0, candy: 0 }, 1000, 400, 50, 0, 0, 0.01, 100).score;
   assert.equal(score(1, 0), 1500);
   assert.equal(score(0, 1), 750);
   assert.equal(score(1, 1), 2250);

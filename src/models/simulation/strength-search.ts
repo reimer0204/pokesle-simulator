@@ -1,7 +1,7 @@
 import PokemonSimulator from './pokemon-simulator';
 import Pokemon from '../../data/pokemon';
-import { calculateTeamScore } from './team-score';
-import { getFieldSetting } from '../field-setting';
+import { calculateCandidateScore, teamShardRate } from './team-score';
+import { getFieldSetting, getResearchShardRate } from '../field-setting';
 import type { CookingType, PokemonBoxType, SimulatedPokemon } from '@/type';
 import type { Group, Metrics, Row } from './strength';
 import type { GrowthCondition } from './growth';
@@ -10,6 +10,10 @@ import type { GrowthCondition } from './growth';
 function profiles(config: any, box: PokemonBoxType[], recipes: CookingType[]) {
   const simulator = new PokemonSimulator(config, PokemonSimulator.MODE_ABOUT);
   const bonus = getFieldSetting(config).bonus;
+  const rate = teamShardRate(
+    config.teamSimulation.day, getResearchShardRate(config),
+    config.simulation.eventBonus.research?.shard ?? 1, config.simulation.researchRankMax,
+  );
   return box.flatMap((item) => {
     const berry = Pokemon.map[item.name].berry.name;
     const orders = [[], ['', berry], [berry]];
@@ -45,13 +49,14 @@ function profiles(config: any, box: PokemonBoxType[], recipes: CookingType[]) {
         );
         simulator.calcTeamHeal([member]);
         simulator.calcHelp(member, { boxPokemonList: box });
-        const score = calculateTeamScore(
+        const score = calculateCandidateScore(
           config.teamSimulation.scoreWeights,
           member.bEpD + member.skillEnergyPerDay,
           member.fEpD,
           bonus,
           member.shard,
           member.skillCandy,
+          rate,
         );
         // チーム計算で個体の集計値が上書きされるため、候補選びの指標は分けて保存する。
         const ranks = [

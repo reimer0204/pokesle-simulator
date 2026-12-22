@@ -33,10 +33,13 @@ export function getFieldSetting(config: ResearchConfig): FieldSetting {
   return config.simulation.fieldSettings[config.simulation.field];
 }
 
+export function getResearchSleepScore(config: ResearchConfig): number {
+  return Math.min(Math.max(config.sleepTime / 8.5, 0), 1) * 100;
+}
+
 // 曜日による累積エナジーの倍率は呼び出し元で適用する。
 export function getResearchShardRate(config: ResearchConfig): number {
-  const sleepScore = Math.min(Math.max(config.sleepTime / 8.5, 0), 1) * 100;
-  return sleepScore / getFieldSetting(config).shardEfficiency;
+  return getResearchSleepScore(config) / getFieldSetting(config).shardEfficiency;
 }
 
 export function getResearchShardToEnergy(config: ResearchConfig, dayRate = 4): number {

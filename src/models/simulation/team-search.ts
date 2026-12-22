@@ -157,10 +157,10 @@ function initialTeams(input: SearchInput, slots: number, rules: ReturnType<typeo
     'random',
     'random',
   ];
-  if (energy) plans.push('energy', 'energy');
-  if (cooking && recipes.length) plans.push('food', 'food', 'food', 'food', 'food', 'food');
+  if (energy || shard) plans.push('energy', 'energy');
+  if ((cooking || shard) && recipes.length) plans.push('food', 'food', 'food', 'food', 'food', 'food');
   if (shard) plans.push('shard', 'shard');
-  if (candy) plans.push('candy');
+  if (candy && shard < 1) plans.push('candy');
   const teams: number[][] = [];
   const seen = new Set<string>();
   let recipeIndex = 0;
@@ -284,7 +284,7 @@ function* pairChanges(input: SearchInput, teams: Team[], size: number, bestWith:
         }
         include(promising, Math.floor(size / 3));
         include(support, Math.floor(size / 2));
-        if (settings.scoreWeights.cooking) {
+        if (settings.scoreWeights.cooking || settings.scoreWeights.shard) {
           for (const recipe of recipes.slice(0, 5)) {
             const coverage = recipeContribution(
               input,

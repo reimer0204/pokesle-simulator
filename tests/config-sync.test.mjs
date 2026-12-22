@@ -30,7 +30,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function defaultSettings() {
   return {
-    v: 20261123,
+    v: 20261222,
     sleepTime: 8.5,
     checkFreq: 10,
     workerNum: 4,
@@ -56,6 +56,7 @@ function defaultSettings() {
     pokemonEdit: { selectDisplayMode: 'graph' },
     simulation: { fixSkillSeed: 0, cookingSettings: { カレー: { lv: 1 } } },
     teamSimulation: {
+      scoreWeights: { energy: 1, cooking: 1, shard: 0.2, candy: 200 },
       searchPrecision: 'standard',
       refineCooking: true,
       showFoodBagPhoneCapture: false,
@@ -69,6 +70,20 @@ function defaultSettings() {
     summary: { checklist: { pokemonCondition: { selectLv: 'max' } } },
   };
 }
+
+test('端末と同期設定で旧かけら単価だけを20%に移行し、移行後の割合を維持する', () => {
+  for (const [v, value, expected] of [[20261123, 0, 0.2], [20261123, 1, 0.2], [20261123, 20, 0.2],
+    [20261222, 0, 0], [20261222, 0.5, 0.5], [20261222, 1, 1]]) {
+    const saved = defaultSettings();
+    saved.v = v;
+    saved.teamSimulation.scoreWeights = { energy: 0.8, cooking: 0.5, shard: value, candy: 150 };
+    const { default: config } = configModule(saved);
+    for (const next of [config, configModule().prepareSyncedConfig(saved)]) {
+      assert.deepEqual(plain(next.teamSimulation.scoreWeights), { ...saved.teamSimulation.scoreWeights, shard: expected });
+      assert.equal(next.v, 20261222);
+    }
+  }
+});
 
 test('旧探索精度を端末と同期設定で高精度に移行し、料理の再検討の保存値を維持する', () => {
   const saved = defaultSettings();

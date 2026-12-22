@@ -2,8 +2,8 @@
 import { mdiShareVariant } from '@mdi/js';
 import type { SimulatedPokemon } from '@/type';
 import { searchPresets, searchTeams, useFullSearch } from '../models/simulation/team-search';
-import { calculateTeamScore } from '../models/simulation/team-score';
-import { getFieldSetting } from '../models/field-setting';
+import { calculateCandidateScore, teamShardRate } from '../models/simulation/team-score';
+import { getFieldSetting, getResearchShardRate, getResearchSleepScore } from '../models/field-setting';
 import BaseAlert from '../components/alert/base-alert.vue';
 import CommonSetting from '../components/common-setting.vue';
 import EditPokemonPopup from '../components/pokemon-edit-popup.vue';
@@ -70,11 +70,35 @@ const cookingMode = computed({
 const scoreFields = [
   { key: 'energy', label: 'エナジー', percent: true },
   { key: 'cooking', label: '料理', percent: true },
-  { key: 'shard', label: 'ゆめかけ', percent: false },
+  { key: 'shard', label: 'ゆめかけ', percent: true },
   { key: 'candy', label: 'アメ', percent: false },
 ] as const;
 const scoreHelp =
-  'きのみとスキルには「エナジー」の割合を、料理と残り食材には「料理」の割合を掛け、どちらにもフィールドボーナスを適用します。\nさらにスキル・サブスキルで増えたゆめのかけらと、スキルで獲得するアメの期待値に、それぞれ指定した点数を掛けて加算します。\n通常のリサーチ報酬は加点しません。';
+  'きのみとスキルには「エナジー」、料理と残り食材には「料理」の割合を掛けます。FB適用後にアメの獲得数×単価を加えた値がスコア(エナジー)です。\n「ゆめかけ」は0%でスコア(エナジー)のみ、100%でかけら合計のみを評価します。50%では両者を半分ずつ評価します。\nかけら合計は、曜日・睡眠スコア・フィールド効率・イベント倍率・ランク上限時のEXP変換を反映したリサーチ報酬を基にエナジー換算します。報酬率が0のときは1個1点です。';
+const shardRows = [
+  ['energyShard', 'リサーチ'],
+  ['researchExp', 'リサーチEXP変換'],
+  ['shardBonus', 'ゆめのかけらボーナス'],
+  ['researchExpBonus', 'リサーチEXPボーナス'],
+  ['skillShard', 'スキル'],
+] as const;
+
+function setScoreWeight(key: typeof scoreFields[number]['key'], value: number | null) {
+  config.teamSimulation.scoreWeights[key] = key === 'shard'
+    ? Math.min(1, Math.max(0, value ?? 0))
+    : value ?? 0;
+}
+
+function normalizeShardInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (input.value === '' || input.validity.rangeOverflow || input.validity.rangeUnderflow) {
+    input.value = String(Number((config.teamSimulation.scoreWeights.shard * 100).toFixed(6)));
+  }
+}
+
+function formatScore(value: number, digits = 0) {
+  return value.toLocaleString('ja-JP', { maximumFractionDigits: digits });
+}
 const foodBagImageInput = ref<{ click: () => void } | null>(null);
 const { foodBagBusy, readFoodBagImage, captureFoodBagFromPhone } = useFoodBagReader(simulation);
 
@@ -125,7 +149,31 @@ type SimulationResult = {
     'fix' | 'fixResourceMode' | 'field' | 'berryList' | 'cookingWeight'
   >;
   fieldBonus: number;
+  research?: {
+    dailyEnergy: number;
+    sleepScore: number;
+    efficiency: number;
+    eventRate: number;
+    rankMax: boolean;
+  };
 };
+
+function bonusFormula(result: SimulationResult['teamList'][number], key: 'shardBonus' | 'researchExpBonus') {
+  const { day, research } = simulationResult.value;
+  const exp = key === 'researchExpBonus';
+  const bonus = exp ? `9% × ${result.researchExpBonusCount}` : `6% × ${result.shardBonusCount}`;
+  // 以前の保存結果には当日分の報酬と対象数だけが残っている。
+  if (!research) {
+    return `${formatScore(exp ? result.todayResearchExp : result.todayShard, 2)} × ${bonus}`;
+  }
+  if (exp && !research.rankMax) return 'ランク上限未到達のためEXP変換なし';
+  const energy = formatScore(result.energy);
+  const base = day == null
+    ? `${energy} × 4`
+    : `(${formatScore(research.dailyEnergy)} × ${day} ＋ ${energy})`;
+  const rate = exp ? '÷ 2' : `× ${formatScore(research.eventRate, 6)}`;
+  return `${base} × ${formatScore(research.sleepScore, 4)} ÷ ${formatScore(research.efficiency)} ${rate} × ${bonus}`;
+}
 
 function loadLastSimulationResult(): SimulationResult | null {
   try {
@@ -176,6 +224,13 @@ function setSimulationResult(teamList: SimulationResult['teamList'], customConfi
     completedAt: Date.now(),
     simulation: { fix, fixResourceMode, field, berryList, cookingWeight },
     fieldBonus: getFieldSetting(customConfig).bonus,
+    research: {
+      dailyEnergy: customConfig.teamSimulation.dailyEnergy ?? 0,
+      sleepScore: getResearchSleepScore(customConfig),
+      efficiency: getFieldSetting(customConfig).shardEfficiency,
+      eventRate: customConfig.simulation.eventBonus.research?.shard ?? 1,
+      rankMax: customConfig.simulation.researchRankMax,
+    },
   };
   simulationResult.value = result;
   showingLastSimulationResult.value = false;
@@ -398,23 +453,29 @@ async function simulation() {
 
     const pokemonList: SimulatedPokemon[] = await pokemonAboutScoreSimulation(customConfig, stepA);
     const fieldBonus = getFieldSetting(customConfig).bonus;
+    const rate = teamShardRate(
+      customConfig.teamSimulation.day, getResearchShardRate(customConfig),
+      customConfig.simulation.eventBonus.research?.shard ?? 1, customConfig.simulation.researchRankMax,
+    );
     // 候補選定時は食材の概算値を料理分として評価し、編成後に実際の料理で再計算する。
     for (const pokemon of pokemonList) {
-      pokemon.tmpScore = calculateTeamScore(
+      pokemon.tmpScore = calculateCandidateScore(
         weights,
         pokemon.bEpD + pokemon.skillEnergyPerDay,
         pokemon.fEpD,
         fieldBonus,
         pokemon.shard,
         pokemon.skillCandy,
+        rate,
       );
-      pokemon.score = calculateTeamScore(
+      pokemon.score = calculateCandidateScore(
         weights,
         pokemon.bEpD + pokemon.skillEnergyPerDay + pokemon.supportEnergyPerDay,
         pokemon.fEpD,
         fieldBonus,
         pokemon.shard + pokemon.supportShardPerDay,
         pokemon.skillCandy,
+        rate,
       );
     }
 
@@ -1011,10 +1072,13 @@ async function showEditPopup(pokemon) {
               :key="field.key"
               class="score-field flex-row-start-center gap-3px"
             >
-              <span class="fs-8px">{{ field.label }}</span>
+              <span>{{ field.label }}</span>
               <InputNumber
-                v-model="config.teamSimulation.scoreWeights[field.key]"
+                :model-value="config.teamSimulation.scoreWeights[field.key]"
+                @update:model-value="setScoreWeight(field.key, $event)"
                 :percent="field.percent"
+                :max="field.key === 'shard' ? 100 : undefined"
+                @change="field.key === 'shard' && normalizeShardInput($event)"
                 class="w-40px"
                 min="0"
                 step="any"
@@ -1098,7 +1162,7 @@ async function showEditPopup(pokemon) {
                   class="ml-5px"
                   title="スコア"
                   :markdown="
-                    result.skillCandy == null
+                    result.energyScore == null
                       ? '旧方式で計算した結果です。再実行すると現在のスコア設定を適用します。'
                       : scoreHelp
                   "
@@ -1513,44 +1577,91 @@ async function showEditPopup(pokemon) {
                         }}
                       </td>
                     </tr>
-                    <tr>
-                      <th rowspan="4">ゆめかけ</th>
-                      <th>リサーチ</th>
-                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ Math.round(result.energyShard).toLocaleString() }}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th>リサーチEXP変換</th>
-                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ Math.round(result.researchExp ?? 0).toLocaleString() }}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th>ボーナス</th>
-                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ Math.round(result.bonusShard).toLocaleString() }}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th>スキル</th>
-                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ Math.round(result.skillShard).toLocaleString() }}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th colspan="2">アメ</th>
-                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ result.skillCandy?.toFixed(2) ?? '–' }}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th colspan="2">スコア</th>
-                      <td :colspan="result.pokemonList.length + 1" class="text-align-right">
-                        {{ Math.round(result.score).toLocaleString() }}
-                      </td>
-                    </tr>
+                    <template v-if="result.energyScore != null">
+                      <tr>
+                        <th colspan="2">アメ</th>
+                        <td :colspan="result.pokemonList.length" class="text-align-right">
+                          {{ result.skillCandy.toFixed(2) }} × {{ formatScore(result.candyWeight, 6) }}
+                        </td>
+                        <td class="text-align-right">{{ formatScore(result.candyScore) }}</td>
+                      </tr>
+                      <tr>
+                        <th colspan="2">スコア(エナジー)</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ formatScore(result.energyScore) }}
+                        </td>
+                      </tr>
+                      <tr v-for="([key, label], index) in shardRows" :key="key">
+                        <th v-if="index === 0" :rowspan="shardRows.length">ゆめかけ</th>
+                        <th>{{ label }}</th>
+                        <td :colspan="result.pokemonList.length" class="text-align-right">
+                          <template v-if="key === 'shardBonus' || key === 'researchExpBonus'">
+                            {{ bonusFormula(result, key) }} ＝
+                          </template>
+                          {{ formatScore(result[key]) }}
+                        </td>
+                        <td v-if="index === 0" :rowspan="shardRows.length" class="text-align-right">
+                          {{ formatScore(result.totalShards) }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th colspan="2">スコア</th>
+                        <td :colspan="result.pokemonList.length" class="text-align-right">
+                          <div>
+                            <span title="FB込みエナジー ÷（リサーチ ＋ リサーチEXP変換）">換算倍率</span> ＝
+                            <template v-if="result.energyShard + result.researchExp > 0">
+                              {{ formatScore(result.energy) }} ÷ ({{ formatScore(result.energyShard, 2) }} ＋
+                              {{ formatScore(result.researchExp, 2) }}) ＝
+                            </template>
+                            {{ formatScore(result.shardToEnergy, 6) }}
+                          </div>
+                          {{ formatScore(result.energyScore) }} × {{ formatScore((1 - result.shardWeight) * 100, 6) }}%
+                          ＋ ({{ formatScore(result.totalShards) }} × {{ formatScore(result.shardToEnergy, 6) }})
+                          × {{ formatScore(result.shardWeight * 100, 6) }}%
+                        </td>
+                        <td class="text-align-right">{{ formatScore(result.score) }}</td>
+                      </tr>
+                    </template>
+                    <template v-else>
+                      <tr>
+                        <th rowspan="4">ゆめかけ</th>
+                        <th>リサーチ</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ Math.round(result.energyShard).toLocaleString() }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th>リサーチEXP変換</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ Math.round(result.researchExp ?? 0).toLocaleString() }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th>ボーナス</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ Math.round(result.bonusShard).toLocaleString() }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th>スキル</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ Math.round(result.skillShard).toLocaleString() }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th colspan="2">アメ</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ result.skillCandy?.toFixed(2) ?? '–' }}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th colspan="2">スコア（旧方式）</th>
+                        <td :colspan="result.pokemonList.length + 1" class="text-align-right">
+                          {{ Math.round(result.score).toLocaleString() }}
+                        </td>
+                      </tr>
 
+                    </template>
                     <template v-if="config.teamSimulation.result.food">
                       <tr v-for="(food, i) in Food.list" v-if="config.teamSimulation.result.food">
                         <th class="vertical" :rowspan="Food.list.length" v-if="i == 0">食材</th>
@@ -1591,6 +1702,9 @@ async function showEditPopup(pokemon) {
   display: grid;
   grid-template-columns: repeat(4, max-content);
   gap: 3px 10px;
+  @media (max-width: 600px) {
+    grid-template-columns: repeat(2, max-content);
+  }
 
   .score-field {
     font-size: inherit;
